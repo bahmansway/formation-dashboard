@@ -50,13 +50,13 @@ function dashboard(orders, counts, q, status) {
 function field(name, label, o, { type = 'text', required = false, hint = '', attrs = '' } = {}) {
   let v = o[name];
   if (type === 'date') v = day(v);
-  return `<label>${label}${required ? ' *' : ''}<input type="${type}" name="${name}" value="${esc(v)}" ${required ? 'required' : ''} ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+  return `<label><span>${label}${required ? ' *' : ''}</span><input type="${type}" name="${name}" value="${esc(v)}" ${required ? 'required' : ''} ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
 function select(name, label, options, o, required = false) {
-  return `<label>${label}${required ? ' *' : ''}<select name="${name}" ${required ? 'required' : ''}><option value="">—</option>${options.map(x => `<option ${o[name] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
+  return `<label><span>${label}${required ? ' *' : ''}</span><select name="${name}" ${required ? 'required' : ''}><option value="">—</option>${options.map(x => `<option ${o[name] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
 }
 function textarea(name, label, o, { min = 0, hint = '' } = {}) {
-  return `<label>${label}<textarea name="${name}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(o[name])}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
+  return `<label><span>${label}</span><textarea name="${name}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(o[name])}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
 
 // Shared person + KYC fields. az=true shows Azerbaijani labels for the public form.
