@@ -62,3 +62,5 @@ code.big{font-size:15px;display:inline-block;padding:8px 12px;user-select:all}
 .sheet code.copied{background:var(--accent2)}
 .events{list-style:none;padding:0;margin:0}.events li{padding:4px 0;border-bottom:1px dashed var(--line)}.events span{color:var(--muted);font-size:12px;margin-right:8px}
 @media(max-width:700px){.top{gap:8px;padding:0 12px;overflow:auto}main{padding:14px}.search input{min-width:0}}
+.sample{border-top:1px dashed var(--line);padding:10px 0}.sample p{margin:2px 0}
+button.btn.ghost{color:var(--ink)}

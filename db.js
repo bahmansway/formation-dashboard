@@ -16,11 +16,7 @@ const DEFAULT_SETTINGS = {
   default_price: '',
   default_sic: '47910',
   default_sic_label: 'Retail sale via mail order houses or via Internet',
-  kyc_relationship: 'I am the director and sole shareholder',
-  kyc_purpose: 'E-commerce company selling products online through Amazon and other marketplaces',
-  kyc_funding: 'Source of funding comes from my personal savings, about 2000 GBP, from Poland',
-  kyc_countries: 'United Kingdom, Poland, Latvia',
-  kyc_address_reason: 'I do not have a UK address',
+  kyc_countries: 'United Kingdom, Poland, Germany',
   kyc_trading_start: 'Immediately',
 };
 
@@ -68,6 +64,12 @@ async function init() {
       text TEXT
     );
   `);
+  // v2: countries changed to UK, Poland, Germany; text answers now generated per order.
+  const ver = await pool.query("SELECT value FROM settings WHERE key='defaults_version'");
+  if (!ver.rows[0] || Number(ver.rows[0].value) < 2) {
+    await pool.query("DELETE FROM settings WHERE key IN ('kyc_relationship','kyc_purpose','kyc_funding','kyc_address_reason','kyc_countries','kyc_trading_start')");
+    await pool.query("INSERT INTO settings(key,value) VALUES('defaults_version','2') ON CONFLICT (key) DO UPDATE SET value='2'");
+  }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await pool.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO NOTHING', [k, v]);
   }

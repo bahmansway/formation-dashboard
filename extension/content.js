@@ -1,6 +1,6 @@
-// Formation Desk Filler — fills visible fields on 1st Formations pages from the selected order.
-// Safety: never touches password fields, card fields (Stripe iframes), T&C / consent checkboxes,
-// and never clicks Pay / Submit / Next. You review and click those yourself.
+// Formation Desk Filler v2 — fills 1st Formations pages from the selected dashboard order.
+// Safety: never touches password or card fields, never ticks agreement/consent boxes,
+// never enters the Personal Verification Code, never clicks Pay / Submit / Next / Save & continue.
 (() => {
   if (window.top !== window || document.getElementById('fd-panel')) return;
 
@@ -8,14 +8,18 @@
     !r ? rej(new Error(chrome.runtime.lastError ? chrome.runtime.lastError.message : 'no reply')) : r.ok ? res(r.data) : rej(new Error(r.error))));
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const q = sel => [...document.querySelectorAll(sel)].find(visible) || null;
+  const qa = sel => [...document.querySelectorAll(sel)].filter(visible);
+  const step = () => new URLSearchParams(location.search).get('step') || '';
 
   // ---------- panel ----------
   const panel = document.createElement('div');
   panel.id = 'fd-panel';
-  panel.innerHTML = `<div class="fd-head"><span>Formation Desk</span><button class="fd-min" title="Minimise">–</button></div>
+  panel.innerHTML = `<div class="fd-head"><span>Formation Desk</span><button type="button" class="fd-min" title="Minimise">–</button></div>
 <div class="fd-body"><select id="fd-order"><option value="">Loading orders…</option></select>
-<button class="fd-btn" id="fd-fill">Fill this page</button>
-<button class="fd-btn alt" id="fd-ref" style="display:none">Save order ref → “Waiting ID”</button>
+<button type="button" class="fd-btn" id="fd-fill">Fill this page</button>
+<button type="button" class="fd-btn alt" id="fd-ref" style="display:none">Save order ref → “Waiting ID”</button>
 <div class="fd-msg" id="fd-msg"></div></div>`;
   document.body.appendChild(panel);
   const $ = id => panel.querySelector('#' + id);
@@ -25,6 +29,7 @@
     panel.classList.toggle('fd-small');
     chrome.storage.local.set({ fdSmall: panel.classList.contains('fd-small') });
   };
+  const escapeHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   async function loadOrders() {
     try {
@@ -35,11 +40,9 @@
       if (!orders.length) msg('No open orders in the dashboard.');
     } catch (e) { msg('Cannot reach dashboard: ' + e.message); }
   }
-  const escapeHtml = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   $('fd-order').onchange = e => chrome.storage.local.set({ fdOrder: e.target.value });
   loadOrders();
 
-  // On the confirmation page: offer to save the order reference.
   const refMatch = location.pathname.startsWith('/confirmation') && new URLSearchParams(location.search).get('o');
   if (refMatch) $('fd-ref').style.display = 'block';
   $('fd-ref').onclick = async () => {
@@ -51,117 +54,193 @@
     } catch (e) { msg('Error: ' + e.message); }
   };
 
-  // ---------- field helpers ----------
-  const visible = el => {
-    const r = el.getBoundingClientRect();
-    const s = getComputedStyle(el);
-    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
-  };
-  function describe(el) {
-    const parts = [el.name, el.id, el.placeholder, el.getAttribute('aria-label')];
-    if (el.labels) for (const l of el.labels) parts.push(l.innerText);
-    // nearby text: walk up a few levels and take label-ish text before the field
-    let node = el;
-    for (let i = 0; i < 4 && node && node.parentElement; i++) {
-      node = node.parentElement;
-      const lbl = node.querySelector('label, .label, legend, h3, h4, strong, b');
-      if (lbl && !lbl.contains(el)) { parts.push(lbl.innerText); break; }
-    }
-    return norm(parts.filter(Boolean).join(' | '));
-  }
+  // ---------- low-level helpers ----------
   function setValue(el, value) {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-    el.focus();
-    setter.call(el, value);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    el.dispatchEvent(new Event('blur', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    for (const t of ['input', 'change']) el.dispatchEvent(new Event(t, { bubbles: true }));
     el.classList.add('fd-filled');
   }
   function chooseOption(sel, wanted) {
     const w = norm(wanted);
     if (!w) return false;
     const opts = [...sel.options];
-    const o = opts.find(x => norm(x.text) === w || norm(x.value) === w)
+    const o = opts.find(x => norm(x.value) === w || norm(x.text) === w)
       || opts.find(x => norm(x.text).startsWith(w))
       || (w.length > 3 && opts.find(x => norm(x.text).includes(w)));
     if (!o) return false;
     setValue(sel, o.value);
     return true;
   }
-  function fill(el, value) {
-    if (value === null || value === undefined || value === '') return false;
-    if (el.tagName === 'SELECT') return chooseOption(el, value);
-    if (el.value && norm(el.value) === norm(value)) return true;
+  const isUnsafe = el => el.type === 'password' || /password|card|cvc|cvv|idv-code|verification-code/i.test((el.name || '') + ' ' + (el.id || ''));
+  // Fill by selector. Skips hidden, unsafe or already-correct fields.
+  function put(sel, value, log, label) {
+    if (value === null || value === undefined || value === '') return;
+    const el = q(sel);
+    if (!el || el.disabled || isUnsafe(el)) return;
+    if (el.tagName === 'SELECT') { if (chooseOption(el, value)) log.push(label); return; }
+    if (el.value && norm(el.value) === norm(value)) { el.classList.add('fd-filled'); return; }
     setValue(el, String(value));
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
+    log.push(label);
+  }
+  function click(sel, log, label) {
+    const el = q(sel);
+    if (!el) return false;
+    el.click();
+    if (log) log.push(label);
     return true;
   }
-  const isUnsafe = el => el.type === 'password' || el.type === 'checkbox' || el.type === 'radio' || el.type === 'file'
-    || /card|cvc|cvv|expir|password|personal verification|pvc/i.test(describe(el));
-
-  // ---------- mapping rules (first match wins) ----------
-  function rules(o) {
-    const dob = o.dob ? String(o.dob).slice(0, 10).split('-') : null; // [yyyy, mm, dd]
-    const countryUpper = (o.country || '').toUpperCase();
-    return [
-      // KYC (cart page)
-      [/relationship to the company/, o.kyc_relationship],
-      [/intended purpose/, o.kyc_purpose],
-      [/source of funding/, o.kyc_funding],
-      [/address services/, o.kyc_address_reason],
-      [/start trading/, o.kyc_trading_start],
-      // address widget (_NameNumber, _Street, _Town, _County, _PostCode, _Country)
-      [/_namenumber|house|building|name\/number/, o.address_line1],
-      [/_street|street/, o.address_line2],
-      [/_town|town|city/, o.city],
-      [/_county|county/, null],
-      [/_postcode(?!lookup)|post ?code|zip/, o.postcode, el => !/lookup/i.test(el.id)],
-      [/_country|^country|country\b/, countryUpper || o.country, el => el.tagName === 'SELECT' || !/trade/.test(describe(el))],
-      // person
-      [/user-title|\btitle\b/, o.title],
-      [/user-firstname|first ?name/, o.first_name],
-      [/user-lastname|last ?name|surname/, o.last_name],
-      [/user-phone|phone|telephone|mobile/, o.phone],
-      [/e-?mail|ef-uname|username/, o.email],
-      [/nationality/, o.nationality],
-      // company
-      [/company ?name/, o.company_name],
-      // cardholder date of birth as a single date input
-      [/date of birth|dob/, dob ? `${dob[0]}-${dob[1]}-${dob[2]}` : null, el => el.type === 'date'],
-    ];
+  function pressEnter(el) {
+    for (const t of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+  }
+  // Type into an autocomplete box and pick the matching suggestion.
+  async function autocomplete(input, text, listSel) {
+    input.focus();
+    setValue(input, '');
+    for (const ch of text) {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+      setValue(input, input.value + ch);
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+      await sleep(30);
+    }
+    for (let i = 0; i < 15; i++) {
+      await sleep(200);
+      const items = qa(listSel);
+      const hit = items.find(li => norm(li.innerText) === norm(text)) || items.find(li => norm(li.innerText).startsWith(norm(text)));
+      if (hit) {
+        const target = hit.querySelector('a, div, span') || hit;
+        for (const t of ['mouseover', 'mouseenter', 'mousedown', 'mouseup', 'click']) target.dispatchEvent(new MouseEvent(t, { bubbles: true }));
+        await sleep(200);
+        return true;
+      }
+    }
+    pressEnter(input);
+    await sleep(200);
+    return false;
+  }
+  // "Select" the address that was entered at checkout (same address everywhere).
+  async function usePreviousAddress(log, label) {
+    for (let i = 0; i < 10; i++) {
+      if (click('.ef-use-prev-address', log, label)) return true;
+      await sleep(300);
+    }
+    return false;
   }
 
-  function fillDob(o, log) {
-    if (!o.dob) return;
-    const [y, m, d] = String(o.dob).slice(0, 10).split('-');
-    const selects = [...document.querySelectorAll('select')].filter(visible);
-    for (const s of selects) {
-      const vals = [...s.options].map(x => x.text.trim());
-      const has = v => vals.includes(v);
-      if (has('31') && has('01') && vals.length <= 33 && !has('2000')) { if (chooseOption(s, d)) log.push('Day of birth'); }
-      else if (has('12') && has('01') && vals.length <= 14) { if (chooseOption(s, m)) log.push('Month of birth'); }
-      else if (has(y) && has('1990')) { if (chooseOption(s, y)) log.push('Year of birth'); }
+  // ---------- per-page fillers ----------
+  async function fillCheckout(o, log) {
+    put('[name=user-email]', o.email, log, 'Email');
+    put('[name=user-title]', o.title, log, 'Title');
+    put('[name=user-firstname]', o.first_name, log, 'First name');
+    put('[name=user-lastname]', o.last_name, log, 'Last name');
+    put('[name=user-phone]', o.phone, log, 'Phone');
+    // Billing address: open the "Add Address" window if needed, then fill it.
+    if (!q('#_Street')) {
+      const btn = qa('button').find(b => norm(b.innerText) === 'enter address');
+      if (btn) { btn.click(); await sleep(900); }
+      const addNew = qa('button, a, span').find(b => norm(b.innerText) === 'add new address');
+      if (addNew) { addNew.click(); await sleep(900); }
     }
+    if (q('#_Street')) {
+      put('#_NameNumber', o.address_line1, log, 'House number');
+      put('#_Street', o.address_line2, log, 'Street');
+      put('#_Town', o.city, log, 'Town');
+      put('#_PostCode', o.postcode, log, 'Postcode');
+      put('#_Country', (o.country || '').toUpperCase(), log, 'Country');
+      await sleep(300);
+      click('#efSubmitNewAddressButton', log, 'Clicked “Add this address”');
+    }
+    log.push('→ Client types the password, ticks Terms and pays.');
   }
 
-  async function fillCountries(o, log) {
-    if (!o.kyc_countries) return;
-    const input = [...document.querySelectorAll('input[type=text], input:not([type])')].filter(visible)
-      .find(el => /countries where you intend to trade|intend to trade/.test(describe(el)));
-    if (!input) return;
-    const existing = norm(input.closest('div, section') ? input.closest('div, section').innerText : '');
-    for (const c of o.kyc_countries.split(',').map(s => s.trim()).filter(Boolean).slice(0, 3)) {
-      if (existing.includes(norm(c))) continue;
-      setValue(input, c);
-      await sleep(700);
-      const item = [...document.querySelectorAll('[role=option], .ui-menu-item, .autocomplete-suggestion, .tt-suggestion, li')]
-        .filter(visible).find(li => norm(li.innerText) === norm(c));
-      if (item) item.click();
-      else ['keydown', 'keypress', 'keyup'].forEach(t => input.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true })));
-      await sleep(400);
-      log.push('Country: ' + c);
+  async function fillAddressStep(o, log) {
+    if (!(await usePreviousAddress(log, 'Selected the checkout address'))) log.push('Address already selected.');
+    log.push('→ Check it, then click Save & continue.');
+  }
+
+  async function fillAppointments(o, log) {
+    // Position tab
+    if (q('#officer-topdog')) {
+      for (const [id, l] of [['officer-topdog', 'Director'], ['officer-holder', 'Shareholder'], ['officer-secretary', 'Secretary'], ['officer-PSC', 'PSC']]) {
+        const cb = document.getElementById(id);
+        if (cb && !cb.checked) { cb.click(); log.push('Ticked ' + l); }
+      }
+      log.push('Roles: Director, Shareholder, Secretary, PSC ✓');
+      log.push('→ Click Next.');
+      return;
     }
+    // Details tab
+    if (q('#officer-firstname')) {
+      put('#officer-title', o.title, log, 'Title');
+      put('#officer-firstname', o.first_name, log, 'First name');
+      put('#officer-lastname', o.last_name, log, 'Last name');
+      if (o.dob) {
+        const [y, m, d] = String(o.dob).slice(0, 10).split('-');
+        put('#dob-day', d, log, 'Birth day'); put('#dob-month', m, log, 'Birth month'); put('#dob-year', y, log, 'Birth year');
+      }
+      put('#officer-email', o.email, log, 'Email');
+      const nat = q('#officer-nationality');
+      if (nat && o.nationality && norm(nat.value) !== norm(o.nationality)) {
+        await autocomplete(nat, o.nationality, '.ui-autocomplete li, .ui-menu-item');
+        log.push('Nationality');
+      }
+      if (click('#officer-residential-choose-address')) {
+        await sleep(700);
+        await usePreviousAddress(log, 'Residential address = checkout address');
+      }
+      log.push('→ Tick “authentication consent” yourself, then Next.');
+      return;
+    }
+    // Addressing tab (London service address)
+    if (q('#officer-submit-addressing-tab')) {
+      if (click('.ef-assign-select-serv-line', log, 'Chose forwarding address')) {
+        await sleep(700);
+        await usePreviousAddress(log, 'Forwarding = checkout address');
+      } else log.push('Forwarding address already set.');
+      log.push('→ Click Next.');
+      return;
+    }
+    // Nature of control
+    if (q('#ef-psc-question-1')) {
+      put('#ef-psc-question-1', 'psc-option-3', log, 'Shares: 75% or more');
+      put('#ef-psc-question-2', 'psc-option-6', log, 'Votes: 75% or more');
+      put('#ef-psc-question-3', '1', log, 'Appoint/remove directors: Yes');
+      log.push('→ Click Next.');
+      return;
+    }
+    // Share holdings
+    if (q('#officer-holdings-qty')) {
+      put('#officer-holdings-qty', '1', log, 'Quantity 1');
+      put('#officer-holdings-currency', 'GBP', log, 'GBP');
+      put('#officer-holdings-amount', '1.00', log, 'Price 1.00');
+      log.push('→ Click Save, then Next.');
+      return;
+    }
+    log.push('Nothing to fill. Click Save & continue.');
+  }
+
+  async function fillKyc(o, log) {
+    if (o.dob && q('#user_DOB') && !q('#user_DOB').value) {
+      const [y, m, d] = String(o.dob).slice(0, 10).split('-');
+      put('#user_DOB', `${d}/${m}/${y}`, log, 'Cardholder date of birth');
+    }
+    put('#kyc_order_other_reason', o.kyc_relationship, log, 'Relationship');
+    put('#kyc_enhanced_question_421', o.kyc_purpose, log, 'Purpose');
+    put('#kyc_enhanced_question_422', o.kyc_funding, log, 'Funding');
+    put('#kyc_enhanced_question_424', o.kyc_address_reason, log, 'Address services reason');
+    put('#kyc_trading_select', o.kyc_trading_start, log, 'Trading start');
+    const input = q('.kyc-country-input');
+    if (input && o.kyc_countries) {
+      for (const c of o.kyc_countries.split(',').map(s => s.trim()).filter(Boolean).slice(0, 3)) {
+        const have = norm((document.querySelector('.kyc-country-tags') || {}).innerText);
+        if (have.includes(norm(c))) continue;
+        await autocomplete(input, c, '.kyc-country-list li');
+        await sleep(300);
+        log.push('Country ' + c);
+      }
+    }
+    log.push('→ Check everything, then click Submit yourself.');
   }
 
   async function fillPage() {
@@ -171,23 +250,21 @@
     let o;
     try { o = await send({ type: 'get', id }); } catch (e) { return msg('Error: ' + e.message); }
     const log = [];
-    const fields = [...document.querySelectorAll('input, select, textarea')].filter(el => visible(el) && !el.disabled && !el.readOnly && !isUnsafe(el));
-    const R = rules(o);
-    for (const el of fields) {
-      const d = describe(el);
-      if (/countries where you intend|intend to trade/.test(d)) continue;
-      if (/search|lookup/.test(d) && !/company name/.test(d)) continue;
-      for (const [re, value, guard] of R) {
-        if (!re.test(d)) continue;
-        if (guard && !guard(el)) continue;
-        if (value === null || value === undefined) break;
-        if (fill(el, value)) log.push(d.split('|').filter(Boolean)[0].slice(0, 40));
-        break;
-      }
-    }
-    fillDob(o, log);
-    await fillCountries(o, log);
-    msg(log.length ? `Filled ${log.length} field(s):\n• ` + log.join('\n• ') + '\n\nCheck the green fields, then click Next / Save yourself.' : 'Nothing to fill on this page.');
+    try {
+      const p = location.pathname;
+      if (p.startsWith('/payment-gateway')) await fillCheckout(o, log);
+      else if (p.startsWith('/formation-page')) {
+        const s = step();
+        if (s === 'registered-address' || s === 'trading-address') await fillAddressStep(o, log);
+        else if (s === 'appointments') await fillAppointments(o, log);
+        else if (q('input[name*=company-name], #company-name, input[name*=companyName], input[name*=company_name]')) {
+          put('input[name*=company-name], #company-name, input[name*=companyName], input[name*=company_name]', o.company_name, log, 'Company name');
+          log.push('→ Check the SIC code, then Save & continue.');
+        } else log.push('Nothing to fill here. Click Save & continue.');
+      } else if (p.startsWith('/cart')) await fillKyc(o, log);
+      else log.push('Nothing to fill on this page.');
+    } catch (e) { log.push('Error: ' + e.message); }
+    msg(log.length ? '• ' + log.join('\n• ') : 'Nothing to fill on this page.');
   }
   $('fd-fill').onclick = fillPage;
 })();

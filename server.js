@@ -4,6 +4,7 @@ const path = require('path');
 const AdmZip = require('adm-zip');
 const { pool, init, getSettings, DEFAULT_SETTINGS } = require('./db');
 const V = require('./views');
+const { generateKyc } = require('./wording');
 
 const app = express();
 app.set('trust proxy', true);
@@ -63,9 +64,8 @@ function clean(body) {
 
 async function withDefaults(o) {
   const s = await getSettings();
-  for (const k of ['kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start']) {
-    if (o[k] == null) o[k] = s[k];
-  }
+  const kyc = generateKyc(s); // fresh, sensible wording for every order
+  for (const k of Object.keys(kyc)) if (o[k] == null) o[k] = kyc[k];
   if (o.sic_code == null) o.sic_code = s.default_sic;
   if (o.cost == null && s.default_cost) o.cost = Number(s.default_cost);
   if (o.price == null && s.default_price) o.price = Number(s.default_price);
@@ -158,6 +158,14 @@ app.post('/orders/:id/money', auth, async (req, res, next) => {
     res.redirect('/finance');
   } catch (e) { next(e); }
 });
+app.post('/orders/:id/rewording', auth, async (req, res, next) => {
+  try {
+    const kyc = generateKyc(await getSettings());
+    await updateOrder(req.params.id, kyc);
+    await logEvent(req.params.id, 'New KYC wording generated');
+    res.redirect('/orders/' + req.params.id);
+  } catch (e) { next(e); }
+});
 app.post('/orders/:id/delete', auth, async (req, res, next) => {
   try { await pool.query('DELETE FROM orders WHERE id=$1', [req.params.id]); res.redirect('/'); } catch (e) { next(e); }
 });
@@ -179,7 +187,7 @@ app.get('/finance', auth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-app.get('/settings', auth, async (req, res) => res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved)));
+app.get('/settings', auth, async (req, res) => res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()))));
 app.post('/settings', auth, async (req, res, next) => {
   try {
     for (const k of Object.keys(DEFAULT_SETTINGS)) {

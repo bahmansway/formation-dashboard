@@ -86,7 +86,7 @@ ${field('country', L('Country', 'Ölkə'), o, { required: true })}
 }
 
 function kycFields(o) {
-  return `<h2>KYC answers (1st Formations last page)</h2>
+  return `<h2>KYC answers (1st Formations last page)</h2><p class="hint">Fresh wording for this order. Edit freely, or click “New KYC wording”.</p>
 <div class="grid">
 ${textarea('kyc_relationship', 'Relationship to the company (min 5)', o, { min: 5 })}
 ${textarea('kyc_purpose', 'Intended purpose of business (min 50)', o, { min: 50 })}
@@ -100,7 +100,7 @@ ${select('kyc_trading_start', 'When start trading', TRADING, o)}
 function orderForm(o, isNew) {
   return layout(isNew ? 'New order' : o.company_name, `
 <div class="row-between"><h1>${isNew ? 'New order' : esc(o.company_name)} ${isNew ? '' : badge(o.status)}</h1>
-${isNew ? '' : `<a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a>`}</div>
+${isNew ? '' : `<div class="actions" style="margin:0"><form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
@@ -158,27 +158,27 @@ ${rows.map(o => `<tr><td>${day(o.paid_on || o.created_at)}</td><td><a href="/ord
 <p class="hint">Cancelled orders are not counted. Date = “client paid on”, or the order date if empty.</p>`, { active: 'finance' });
 }
 
-function settingsPage(s, baseUrl, apiKey, saved) {
-  const t = (k, l, min) => `<label>${l}<textarea name="${k}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(s[k])}</textarea></label>`;
+function settingsPage(s, baseUrl, apiKey, saved, samples = []) {
   return layout('Settings', `<h1>Settings</h1>${saved ? '<p class="ok">Saved.</p>' : ''}
 <div class="card"><h2>Client form link</h2><p>Send this to clients. Their answers arrive here as “New” orders.</p>
 <p><code class="big">${esc(baseUrl)}/apply</code></p></div>
 <div class="card"><h2>Chrome filler</h2>
 <p>1. <a class="btn" href="/extension.zip">Download filler extension</a> and unzip it.<br>
-2. Chrome → <code>chrome://extensions</code> → turn on <b>Developer mode</b> → <b>Load unpacked</b> → choose the unzipped folder.<br>
-3. On 1st Formations a “Formation Desk” panel appears: pick the order and click <b>Fill this page</b>. It never types passwords or card numbers.</p>
-<p class="hint">The extension is already set up with this dashboard address and key.</p></div>
+2. Chrome → <code>chrome://extensions</code> → turn on <b>Developer mode</b> → <b>Load unpacked</b> → choose the unzipped folder.
+(Updating? Remove the old one first.)<br>
+3. On 1st Formations a “Formation Desk” panel appears: pick the order and click <b>Fill this page</b> on each page. It never types passwords or card numbers and never clicks Pay/Submit.</p></div>
 <form method="post" action="/settings" class="card"><h2>Defaults for new orders</h2><div class="grid">
 <label>Default cost (£)<input name="default_cost" type="number" step="0.01" value="${esc(s.default_cost)}"></label>
 <label>Default price (£)<input name="default_price" type="number" step="0.01" value="${esc(s.default_price)}"></label>
 <label>Default SIC code<input name="default_sic" value="${esc(s.default_sic)}"></label>
 <label>SIC label<input name="default_sic_label" value="${esc(s.default_sic_label)}"></label>
-</div><h2>Default KYC answers</h2><div class="grid">
-${t('kyc_relationship', 'Relationship (min 5)', 5)}${t('kyc_purpose', 'Purpose (min 50)', 50)}${t('kyc_funding', 'Funding (min 50)', 50)}
-<label>Trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
-${t('kyc_address_reason', 'Address services reason (min 5)', 5)}
-<label>Trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-</div><div class="actions"><button>Save settings</button></div></form>`, { active: 'settings' });
+<label>KYC trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
+<label>KYC trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+</div><div class="actions"><button>Save settings</button></div></form>
+<div class="card"><h2>KYC wording (new for every order)</h2>
+<p class="hint">Each order gets its own wording of the same story: sole director · home furniture and outdoor tools sold online through marketplaces · personal savings from years of employment · no UK address. Three examples (refresh for more):</p>
+${samples.map(k => `<div class="sample"><p><b>Relationship:</b> ${esc(k.kyc_relationship)}</p><p><b>Purpose:</b> ${esc(k.kyc_purpose)}</p><p><b>Funding:</b> ${esc(k.kyc_funding)}</p><p><b>Address services:</b> ${esc(k.kyc_address_reason)}</p></div>`).join('')}
+</div>`, { active: 'settings' });
 }
 
 function applyPage(o, error) {
