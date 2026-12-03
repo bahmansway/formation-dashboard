@@ -1,0 +1,201 @@
+// Server-rendered HTML views (no framework).
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = v => (v === null || v === undefined || v === '') ? '—' : '£' + Number(v).toFixed(2);
+const day = d => d ? new Date(d).toISOString().slice(0, 10) : '';
+
+const STATUSES = [
+  ['new', 'New'],
+  ['paid', 'Paid at 1st Formations'],
+  ['submitted', 'Details submitted'],
+  ['id_check', 'Waiting ID verification'],
+  ['incorporated', 'Incorporated'],
+  ['cancelled', 'Cancelled'],
+];
+const statusLabel = s => (STATUSES.find(x => x[0] === s) || [s, s])[1];
+const badge = s => `<span class="badge b-${esc(s)}">${esc(statusLabel(s))}</span>`;
+
+const TITLES = ['Mr', 'Mrs', 'Ms', 'Miss', 'Dr'];
+const TRADING = ['Immediately', 'Within 1 month', 'In 1 to 3 months', 'In 3 to 6 months', 'In 6 to 12 months', 'In more than 12 months', "I don't plan to trade (e.g. holding company or protecting a name)", 'Not sure yet'];
+
+function layout(title, body, { nav = true, active = '' } = {}) {
+  const link = (href, label, key) => `<a href="${href}" class="${active === key ? 'on' : ''}">${label}</a>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · Formation Desk</title><link rel="stylesheet" href="/style.css"></head><body>
+${nav ? `<header class="top"><div class="brand">Formation Desk</div><nav>
+${link('/', 'Orders', 'orders')}${link('/orders/new', '+ New order', 'new')}${link('/finance', 'Cost &amp; Profit', 'finance')}${link('/settings', 'Settings', 'settings')}
+<a href="/logout" class="muted">Log out</a></nav></header>` : ''}
+<main>${body}</main></body></html>`;
+}
+
+function loginPage(error) {
+  return layout('Log in', `<div class="card narrow"><h1>Formation Desk</h1>
+<form method="post" action="/login"><label>Password<input type="password" name="password" autofocus required></label>
+${error ? `<p class="err">${esc(error)}</p>` : ''}<button>Log in</button></form></div>`, { nav: false });
+}
+
+function dashboard(orders, counts, q, status) {
+  const tabs = [['', 'All'], ...STATUSES].map(([k, l]) =>
+    `<a class="tab ${status === k ? 'on' : ''}" href="/?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}">${l}${k ? ` <b>${counts[k] || 0}</b>` : ''}</a>`).join('');
+  const rows = orders.map(o => `<tr onclick="location='/orders/${o.id}'">
+<td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)} · ${esc(o.email)}</div></td>
+<td>${badge(o.status)}</td><td>${esc(o.order_ref || '')}</td><td>${esc(o.company_number || '')}</td>
+<td>${day(o.created_at)}</td><td class="r">${money(o.price)}</td><td class="r">${o.price != null ? money(o.price - (o.cost || 0)) : '—'}</td></tr>`).join('');
+  return layout('Orders', `<div class="row-between"><h1>Orders</h1>
+<form class="search"><input type="hidden" name="status" value="${esc(status)}"><input name="q" placeholder="Search name, email, company…" value="${esc(q)}"></form></div>
+<div class="tabs">${tabs}</div>
+<div class="card flush"><table class="list"><thead><tr><th>#</th><th>Company / client</th><th>Status</th><th>1F order</th><th>Company no.</th><th>Created</th><th class="r">Price</th><th class="r">Profit</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="8" class="empty">No orders yet. Click “+ New order” or send clients your form link (Settings).</td></tr>'}</tbody></table></div>`, { active: 'orders' });
+}
+
+function field(name, label, o, { type = 'text', required = false, hint = '', attrs = '' } = {}) {
+  let v = o[name];
+  if (type === 'date') v = day(v);
+  return `<label>${label}${required ? ' *' : ''}<input type="${type}" name="${name}" value="${esc(v)}" ${required ? 'required' : ''} ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+}
+function select(name, label, options, o, required = false) {
+  return `<label>${label}${required ? ' *' : ''}<select name="${name}" ${required ? 'required' : ''}><option value="">—</option>${options.map(x => `<option ${o[name] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
+}
+function textarea(name, label, o, { min = 0, hint = '' } = {}) {
+  return `<label>${label}<textarea name="${name}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(o[name])}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
+}
+
+// Shared person + KYC fields. az=true shows Azerbaijani labels for the public form.
+function personFields(o, az) {
+  const L = (en, a) => az ? `${a} <span class="en">/ ${en}</span>` : en;
+  return `
+<h2>${L('Director / shareholder', 'Direktor / səhmdar')}</h2>
+<p class="hint">${L('Write names exactly as on the passport.', 'Adları pasportda olduğu kimi yazın.')}</p>
+<div class="grid">
+${select('title', L('Title', 'Müraciət'), TITLES, o, true)}
+${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
+${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
+${field('dob', L('Date of birth', 'Doğum tarixi'), o, { type: 'date', required: true })}
+${field('nationality', L('Nationality', 'Vətəndaşlıq'), o, { required: true, attrs: 'placeholder="Azerbaijani"' })}
+${field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type: 'email', required: true })}
+${field('phone', L('Phone', 'Telefon'), o, { required: true })}
+</div>
+<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
+<p class="hint">${L('Must be the real residential address.', 'Həqiqi yaşadığınız ünvan olmalıdır.')}</p>
+<div class="grid">
+${field('address_line1', L('House / flat number', 'Ev / mənzil nömrəsi'), o, { required: true, attrs: 'placeholder="23/4"' })}
+${field('address_line2', L('Street', 'Küçə'), o, { required: true, attrs: 'placeholder="Lobzowska"' })}
+${field('city', L('City', 'Şəhər'), o, { required: true })}
+${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
+${field('country', L('Country', 'Ölkə'), o, { required: true })}
+</div>`;
+}
+
+function kycFields(o) {
+  return `<h2>KYC answers (1st Formations last page)</h2>
+<div class="grid">
+${textarea('kyc_relationship', 'Relationship to the company (min 5)', o, { min: 5 })}
+${textarea('kyc_purpose', 'Intended purpose of business (min 50)', o, { min: 50 })}
+${textarea('kyc_funding', 'Source of funding — amount, country, loan/investment/savings (min 50)', o, { min: 50 })}
+${field('kyc_countries', 'Trading countries (max 3, comma separated)', o)}
+${textarea('kyc_address_reason', 'Why use address services (min 5)', o, { min: 5 })}
+${select('kyc_trading_start', 'When start trading', TRADING, o)}
+</div>`;
+}
+
+function orderForm(o, isNew) {
+  return layout(isNew ? 'New order' : o.company_name, `
+<div class="row-between"><h1>${isNew ? 'New order' : esc(o.company_name)} ${isNew ? '' : badge(o.status)}</h1>
+${isNew ? '' : `<a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a>`}</div>
+<form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
+<h2>Company</h2><div class="grid">
+${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
+${field('sic_code', 'SIC code', o)}
+</div>
+${personFields(o, false)}
+${kycFields(o)}
+<h2>Order &amp; money</h2><div class="grid">
+<label>Status<select name="status">${STATUSES.map(([k, l]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+${field('order_ref', '1st Formations order ref', o)}
+${field('company_number', 'Company number', o)}
+${field('incorporated_on', 'Incorporated on', o, { type: 'date' })}
+${field('price', 'Price charged to client (£)', o, { type: 'number', attrs: 'step="0.01"' })}
+${field('cost', 'Cost (£)', o, { type: 'number', attrs: 'step="0.01"' })}
+${field('paid_on', 'Client paid on', o, { type: 'date' })}
+</div>
+${textarea('notes', 'Notes', o)}
+<div class="actions"><button>${isNew ? 'Create order' : 'Save'}</button><a class="btn ghost" href="/">Cancel</a></div>
+</form>
+${isNew ? '' : `<form method="post" action="/orders/${o.id}/delete" onsubmit="return confirm('Delete this order?')" class="danger-zone"><button class="danger">Delete order</button></form>`}
+${o.events && o.events.length ? `<div class="card"><h2>History</h2><ul class="events">${o.events.map(e => `<li><span>${new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')}</span> ${esc(e.text)}</li>`).join('')}</ul></div>` : ''}
+`, { active: isNew ? 'new' : 'orders' });
+}
+
+function sheet(o) {
+  const line = (k, v) => `<tr><th>${k}</th><td><code>${esc(v)}</code></td></tr>`;
+  return layout('Sheet', `<h1>${esc(o.company_name)}</h1><p class="hint">Click a value to copy it.</p>
+<div class="card"><table class="sheet" onclick="if(event.target.tagName==='CODE'){navigator.clipboard.writeText(event.target.textContent);event.target.classList.add('copied')}">
+${line('Company name', o.company_name)}${line('SIC', o.sic_code)}${line('Title', o.title)}${line('First name', o.first_name)}${line('Last name', o.last_name)}
+${line('Date of birth', day(o.dob))}${line('Nationality', o.nationality)}${line('Email', o.email)}${line('Phone', o.phone)}
+${line('House no.', o.address_line1)}${line('Street', o.address_line2)}${line('City', o.city)}${line('Postcode', o.postcode)}${line('Country', o.country)}
+${line('Relationship', o.kyc_relationship)}${line('Purpose', o.kyc_purpose)}${line('Funding', o.kyc_funding)}${line('Countries', o.kyc_countries)}
+${line('Address reason', o.kyc_address_reason)}${line('Trading start', o.kyc_trading_start)}
+</table></div><a class="btn ghost" href="/orders/${o.id}">Back</a>`);
+}
+
+function finance(rows, months, totals, from, to) {
+  return layout('Cost & Profit', `<div class="row-between"><h1>Cost &amp; Profit</h1>
+<form class="search"><input type="month" name="from" value="${esc(from)}"> → <input type="month" name="to" value="${esc(to)}"><button>Filter</button></form></div>
+<div class="kpis">
+<div class="kpi"><span>Companies</span><b>${totals.count}</b></div>
+<div class="kpi"><span>Revenue</span><b>${money(totals.revenue)}</b></div>
+<div class="kpi"><span>Cost</span><b>${money(totals.cost)}</b></div>
+<div class="kpi good"><span>Profit</span><b>${money(totals.revenue - totals.cost)}</b></div>
+</div>
+<div class="card flush"><h2 class="pad">By month</h2><table class="list"><thead><tr><th>Month</th><th class="r">Companies</th><th class="r">Revenue</th><th class="r">Cost</th><th class="r">Profit</th></tr></thead><tbody>
+${months.map(m => `<tr><td>${m.month}</td><td class="r">${m.count}</td><td class="r">${money(m.revenue)}</td><td class="r">${money(m.cost)}</td><td class="r"><b>${money(m.revenue - m.cost)}</b></td></tr>`).join('') || '<tr><td colspan="5" class="empty">No data</td></tr>'}
+</tbody></table></div>
+<div class="card flush"><h2 class="pad">Per company <small>(edit price/cost and press Enter)</small></h2><table class="list"><thead><tr><th>Date</th><th>Company</th><th>Status</th><th class="r">Price</th><th class="r">Cost</th><th class="r">Profit</th></tr></thead><tbody>
+${rows.map(o => `<tr><td>${day(o.paid_on || o.created_at)}</td><td><a href="/orders/${o.id}">${esc(o.company_name)}</a></td><td>${badge(o.status)}</td>
+<td class="r"><form method="post" action="/orders/${o.id}/money" class="inline"><input type="number" step="0.01" name="price" value="${esc(o.price)}" placeholder="price"><input type="hidden" name="cost" value="${esc(o.cost)}"></form></td>
+<td class="r"><form method="post" action="/orders/${o.id}/money" class="inline"><input type="hidden" name="price" value="${esc(o.price)}"><input type="number" step="0.01" name="cost" value="${esc(o.cost)}"></form></td>
+<td class="r"><b>${o.price != null ? money(o.price - (o.cost || 0)) : '—'}</b></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No orders</td></tr>'}
+</tbody></table></div>
+<p class="hint">Cancelled orders are not counted. Date = “client paid on”, or the order date if empty.</p>`, { active: 'finance' });
+}
+
+function settingsPage(s, baseUrl, apiKey, saved) {
+  const t = (k, l, min) => `<label>${l}<textarea name="${k}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(s[k])}</textarea></label>`;
+  return layout('Settings', `<h1>Settings</h1>${saved ? '<p class="ok">Saved.</p>' : ''}
+<div class="card"><h2>Client form link</h2><p>Send this to clients. Their answers arrive here as “New” orders.</p>
+<p><code class="big">${esc(baseUrl)}/apply</code></p></div>
+<div class="card"><h2>Chrome filler</h2>
+<p>1. <a class="btn" href="/extension.zip">Download filler extension</a> and unzip it.<br>
+2. Chrome → <code>chrome://extensions</code> → turn on <b>Developer mode</b> → <b>Load unpacked</b> → choose the unzipped folder.<br>
+3. On 1st Formations a “Formation Desk” panel appears: pick the order and click <b>Fill this page</b>. It never types passwords or card numbers.</p>
+<p class="hint">The extension is already set up with this dashboard address and key.</p></div>
+<form method="post" action="/settings" class="card"><h2>Defaults for new orders</h2><div class="grid">
+<label>Default cost (£)<input name="default_cost" type="number" step="0.01" value="${esc(s.default_cost)}"></label>
+<label>Default price (£)<input name="default_price" type="number" step="0.01" value="${esc(s.default_price)}"></label>
+<label>Default SIC code<input name="default_sic" value="${esc(s.default_sic)}"></label>
+<label>SIC label<input name="default_sic_label" value="${esc(s.default_sic_label)}"></label>
+</div><h2>Default KYC answers</h2><div class="grid">
+${t('kyc_relationship', 'Relationship (min 5)', 5)}${t('kyc_purpose', 'Purpose (min 50)', 50)}${t('kyc_funding', 'Funding (min 50)', 50)}
+<label>Trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
+${t('kyc_address_reason', 'Address services reason (min 5)', 5)}
+<label>Trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+</div><div class="actions"><button>Save settings</button></div></form>`, { active: 'settings' });
+}
+
+function applyPage(o, error) {
+  return layout('Şirkət qeydiyyatı', `<div class="narrow-wide"><h1>UK şirkət qeydiyyatı <span class="en">/ UK company registration</span></h1>
+<p class="hint">Formu doldurun, biz sizinlə əlaqə saxlayacağıq. <span class="en">Fill in the form and we will contact you.</span></p>
+${error ? `<p class="err">${esc(error)}</p>` : ''}
+<form method="post" action="/apply" class="card">${personFields(o, true)}
+<h2>Biznes <span class="en">/ Business</span></h2><div class="grid">
+<label>Nə ilə məşğul olacaqsınız? <span class="en">/ What will the business do?</span><textarea name="kyc_purpose" rows="2">${esc(o.kyc_purpose)}</textarea></label>
+</div>
+<label class="check"><input type="checkbox" name="consent" required> Məlumatların düzgün olduğunu təsdiq edirəm <span class="en">/ I confirm the details are correct</span></label>
+<div class="actions"><button>Göndər / Submit</button></div></form></div>`, { nav: false });
+}
+
+function thanksPage() {
+  return layout('Təşəkkürlər', `<div class="card narrow"><h1>Təşəkkürlər! <span class="en">/ Thank you!</span></h1>
+<p>Məlumatlarınız qəbul edildi. Növbəti addımlar e-poçtunuza göndəriləcək.</p><p class="en">Your details were received. Next steps will be sent to your email.</p></div>`, { nav: false });
+}
+
+module.exports = { layout, loginPage, dashboard, orderForm, sheet, finance, settingsPage, applyPage, thanksPage, STATUSES, statusLabel };

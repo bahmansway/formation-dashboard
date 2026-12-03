@@ -1,0 +1,19 @@
+{
+  "name": "formation-dashboard",
+  "version": "1.0.0",
+  "description": "Formation Desk: 1st Formations order dashboard, client form, cost & profit, Chrome filler",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "adm-zip": "^0.6.1",
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,232 @@
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const AdmZip = require('adm-zip');
+const { pool, init, getSettings, DEFAULT_SETTINGS } = require('./db');
+const V = require('./views');
+
+const app = express();
+app.set('trust proxy', true);
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
+const API_KEY = process.env.API_KEY || 'dev-key';
+const SECRET = process.env.SESSION_SECRET || ADMIN_PASSWORD + API_KEY;
+const sign = v => crypto.createHmac('sha256', SECRET).update(v).digest('hex');
+const SESSION = sign('admin-session');
+
+const ORDER_FIELDS = ['company_name', 'sic_code', 'title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality',
+  'address_line1', 'address_line2', 'city', 'postcode', 'country',
+  'kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start',
+  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status'];
+const NUMERIC = ['price', 'cost'];
+const DATES = ['dob', 'incorporated_on', 'paid_on'];
+const STATUS_KEYS = V.STATUSES.map(s => s[0]);
+
+function cookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+}
+function auth(req, res, next) {
+  if (cookies(req).fd_session === SESSION) return next();
+  res.redirect('/login');
+}
+function apiAuth(req, res, next) {
+  const key = req.get('x-api-key') || '';
+  const a = Buffer.from(key), b = Buffer.from(API_KEY);
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) return next();
+  res.status(401).json({ error: 'bad api key' });
+}
+const baseUrl = req => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+
+function clean(body) {
+  const o = {};
+  for (const f of ORDER_FIELDS) {
+    if (!(f in body)) continue;
+    let v = typeof body[f] === 'string' ? body[f].trim() : body[f];
+    if (v === '') v = null;
+    if (v !== null && NUMERIC.includes(f)) v = Number(v);
+    if (v !== null && NUMERIC.includes(f) && !isFinite(v)) v = null;
+    if (v !== null && DATES.includes(f) && !/^\d{4}-\d{2}-\d{2}$/.test(v)) v = null;
+    if (f === 'status' && !STATUS_KEYS.includes(v)) continue;
+    o[f] = v;
+  }
+  if (o.first_name !== undefined || o.last_name !== undefined) {
+    if (!o.company_name && (o.first_name || o.last_name)) {
+      o.company_name = `${o.first_name || ''} ${o.last_name || ''} LTD`.replace(/\s+/g, ' ').trim().toUpperCase();
+    }
+  }
+  if (o.company_name) o.company_name = o.company_name.toUpperCase();
+  return o;
+}
+
+async function withDefaults(o) {
+  const s = await getSettings();
+  for (const k of ['kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start']) {
+    if (o[k] == null) o[k] = s[k];
+  }
+  if (o.sic_code == null) o.sic_code = s.default_sic;
+  if (o.cost == null && s.default_cost) o.cost = Number(s.default_cost);
+  if (o.price == null && s.default_price) o.price = Number(s.default_price);
+  return o;
+}
+
+async function insertOrder(o, source) {
+  const keys = Object.keys(o);
+  const { rows } = await pool.query(
+    `INSERT INTO orders (source, ${keys.join(',')}) VALUES ($1, ${keys.map((_, i) => '$' + (i + 2)).join(',')}) RETURNING id`,
+    [source, ...keys.map(k => o[k])]);
+  await logEvent(rows[0].id, source === 'client' ? 'Client submitted the form' : 'Order created');
+  return rows[0].id;
+}
+async function updateOrder(id, o) {
+  const keys = Object.keys(o);
+  if (!keys.length) return;
+  const before = await getOrder(id);
+  await pool.query(`UPDATE orders SET ${keys.map((k, i) => `${k}=$${i + 2}`).join(',')}, updated_at=now() WHERE id=$1`, [id, ...keys.map(k => o[k])]);
+  if (before && o.status && o.status !== before.status) await logEvent(id, `Status → ${V.statusLabel(o.status)}`);
+}
+async function getOrder(id) {
+  const { rows } = await pool.query('SELECT * FROM orders WHERE id=$1', [id]);
+  return rows[0];
+}
+const logEvent = (id, text) => pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [id, text]);
+
+app.param('id', (req, res, next, id) => /^\d+$/.test(id) ? next() : res.status(404).send('Not found'));
+
+// ---------- auth ----------
+app.get('/login', (req, res) => res.send(V.loginPage()));
+app.post('/login', (req, res) => {
+  if ((req.body.password || '') !== ADMIN_PASSWORD) return res.status(401).send(V.loginPage('Wrong password'));
+  res.setHeader('Set-Cookie', `fd_session=${SESSION}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${60 * 60 * 24 * 30}${req.secure ? '; Secure' : ''}`);
+  res.redirect('/');
+});
+app.get('/logout', (req, res) => { res.setHeader('Set-Cookie', 'fd_session=; Path=/; Max-Age=0'); res.redirect('/login'); });
+
+// ---------- public client form ----------
+app.get('/apply', (req, res) => res.send(V.applyPage({})));
+app.post('/apply', async (req, res, next) => {
+  try {
+    const body = { ...req.body };
+    delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
+    const o = clean(body);
+    const required = ['title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality', 'address_line1', 'address_line2', 'city', 'postcode', 'country'];
+    if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
+    await insertOrder(await withDefaults(o), 'client');
+    res.send(V.thanksPage());
+  } catch (e) { next(e); }
+});
+
+// ---------- admin pages ----------
+app.get('/', auth, async (req, res, next) => {
+  try {
+    const q = (req.query.q || '').trim();
+    const status = STATUS_KEYS.includes(req.query.status) ? req.query.status : '';
+    const where = [], args = [];
+    if (status) { args.push(status); where.push(`status=$${args.length}`); }
+    if (q) { args.push('%' + q + '%'); where.push(`(company_name ILIKE $${args.length} OR first_name ILIKE $${args.length} OR last_name ILIKE $${args.length} OR email ILIKE $${args.length} OR order_ref ILIKE $${args.length})`); }
+    const { rows } = await pool.query(`SELECT * FROM orders ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 500`, args);
+    const c = await pool.query('SELECT status, count(*)::int n FROM orders GROUP BY status');
+    const counts = Object.fromEntries(c.rows.map(r => [r.status, r.n]));
+    res.send(V.dashboard(rows, counts, q, status));
+  } catch (e) { next(e); }
+});
+
+app.get('/orders/new', auth, async (req, res) => res.send(V.orderForm(await withDefaults({ status: 'new' }), true)));
+app.post('/orders', auth, async (req, res, next) => {
+  try { const id = await insertOrder(await withDefaults(clean(req.body)), 'admin'); res.redirect('/orders/' + id); } catch (e) { next(e); }
+});
+app.get('/orders/:id', auth, async (req, res, next) => {
+  try {
+    const o = await getOrder(req.params.id);
+    if (!o) return res.status(404).send(V.layout('Not found', '<h1>Order not found</h1>'));
+    o.events = (await pool.query('SELECT * FROM order_events WHERE order_id=$1 ORDER BY at DESC', [o.id])).rows;
+    res.send(V.orderForm(o, false));
+  } catch (e) { next(e); }
+});
+app.get('/orders/:id/sheet', auth, async (req, res, next) => {
+  try { const o = await getOrder(req.params.id); if (!o) return res.redirect('/'); res.send(V.sheet(o)); } catch (e) { next(e); }
+});
+app.post('/orders/:id', auth, async (req, res, next) => {
+  try { await updateOrder(req.params.id, clean(req.body)); res.redirect('/orders/' + req.params.id); } catch (e) { next(e); }
+});
+app.post('/orders/:id/money', auth, async (req, res, next) => {
+  try {
+    const o = clean({ price: req.body.price ?? '', cost: req.body.cost ?? '' });
+    await updateOrder(req.params.id, o);
+    res.redirect('/finance');
+  } catch (e) { next(e); }
+});
+app.post('/orders/:id/delete', auth, async (req, res, next) => {
+  try { await pool.query('DELETE FROM orders WHERE id=$1', [req.params.id]); res.redirect('/'); } catch (e) { next(e); }
+});
+
+app.get('/finance', auth, async (req, res, next) => {
+  try {
+    const from = /^\d{4}-\d{2}$/.test(req.query.from || '') ? req.query.from : '';
+    const to = /^\d{4}-\d{2}$/.test(req.query.to || '') ? req.query.to : '';
+    const args = [], where = ["status <> 'cancelled'"];
+    const dateExpr = "COALESCE(paid_on, created_at::date)";
+    if (from) { args.push(from + '-01'); where.push(`${dateExpr} >= $${args.length}::date`); }
+    if (to) { args.push(to + '-01'); where.push(`${dateExpr} < ($${args.length}::date + interval '1 month')`); }
+    const W = 'WHERE ' + where.join(' AND ');
+    const rows = (await pool.query(`SELECT * FROM orders ${W} ORDER BY ${dateExpr} DESC, id DESC`, args)).rows;
+    const months = (await pool.query(`SELECT to_char(${dateExpr}, 'YYYY-MM') AS month, count(*)::int AS count,
+      COALESCE(sum(price),0)::float AS revenue, COALESCE(sum(cost),0)::float AS cost FROM orders ${W} GROUP BY 1 ORDER BY 1 DESC`, args)).rows;
+    const totals = months.reduce((t, m) => ({ count: t.count + m.count, revenue: t.revenue + m.revenue, cost: t.cost + m.cost }), { count: 0, revenue: 0, cost: 0 });
+    res.send(V.finance(rows, months, totals, from, to));
+  } catch (e) { next(e); }
+});
+
+app.get('/settings', auth, async (req, res) => res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved)));
+app.post('/settings', auth, async (req, res, next) => {
+  try {
+    for (const k of Object.keys(DEFAULT_SETTINGS)) {
+      if (k in req.body) await pool.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, String(req.body[k]).trim()]);
+    }
+    res.redirect('/settings?saved=1');
+  } catch (e) { next(e); }
+});
+
+// Extension download, pre-configured with this dashboard's address and key.
+app.get('/extension.zip', auth, (req, res) => {
+  const zip = new AdmZip();
+  zip.addLocalFolder(path.join(__dirname, 'extension'), 'formation-desk-filler');
+  zip.addFile('formation-desk-filler/config.js', Buffer.from(
+    `self.FD_CONFIG = ${JSON.stringify({ baseUrl: baseUrl(req), apiKey: API_KEY })};\n`));
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', 'attachment; filename="formation-desk-filler.zip"');
+  res.send(zip.toBuffer());
+});
+
+// ---------- API for the Chrome filler ----------
+app.get('/api/orders', apiAuth, async (req, res, next) => {
+  try {
+    const { rows } = await pool.query(`SELECT * FROM orders WHERE status NOT IN ('incorporated','cancelled') ORDER BY id DESC LIMIT 100`);
+    res.json(rows);
+  } catch (e) { next(e); }
+});
+app.get('/api/orders/:id', apiAuth, async (req, res, next) => {
+  try { const o = await getOrder(req.params.id); o ? res.json(o) : res.status(404).json({ error: 'not found' }); } catch (e) { next(e); }
+});
+app.post('/api/orders/:id', apiAuth, async (req, res, next) => {
+  try {
+    const allowed = ['status', 'order_ref'];
+    const o = clean(Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => allowed.includes(k))));
+    await updateOrder(req.params.id, o);
+    if (req.body && req.body.event) await logEvent(req.params.id, String(req.body.event).slice(0, 300));
+    res.json(await getOrder(req.params.id));
+  } catch (e) { next(e); }
+});
+
+app.get('/health', (req, res) => res.send('ok'));
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).send(V.layout('Error', `<h1>Something went wrong</h1><p class="err">${String(err.message).replace(/</g, '&lt;')}</p>`));
+});
+
+const PORT = process.env.PORT || 3000;
+init().then(() => app.listen(PORT, () => console.log('Formation Desk on :' + PORT)))
+  .catch(e => { console.error('DB init failed', e); process.exit(1); });

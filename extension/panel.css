@@ -1,0 +1,10 @@
+#fd-panel{position:fixed;left:16px;bottom:16px;z-index:2147483647;width:300px;background:#14181f;color:#fff;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.35);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding:12px}
+#fd-panel *{box-sizing:border-box;font:inherit}
+#fd-panel .fd-head{display:flex;justify-content:space-between;align-items:center;font-weight:700;margin-bottom:8px}
+#fd-panel .fd-min{background:none;border:0;color:#9aa3af;cursor:pointer;font-size:16px;padding:0 4px}
+#fd-panel select{width:100%;padding:6px;border-radius:6px;border:0;color:#111;background:#fff;margin-bottom:8px}
+#fd-panel button.fd-btn{width:100%;padding:8px;border:0;border-radius:7px;background:#22a06b;color:#fff;font-weight:700;cursor:pointer;margin-bottom:6px}
+#fd-panel button.fd-btn.alt{background:#2f3743}
+#fd-panel .fd-msg{color:#cbd5e1;font-size:12px;min-height:16px;white-space:pre-line;max-height:160px;overflow:auto}
+#fd-panel.fd-small .fd-body{display:none}
+.fd-filled{outline:2px solid #22a06b !important;outline-offset:1px}
