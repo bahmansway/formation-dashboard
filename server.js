@@ -7,6 +7,7 @@ const V = require('./views');
 const { generateKyc } = require('./wording');
 const mail = require('./mailwatch');
 const adm = require('./admtools');
+const bot = require('./tgbot');
 
 const app = express();
 app.set('trust proxy', true);
@@ -23,7 +24,7 @@ const SESSION = sign('admin-session');
 const ORDER_FIELDS = ['company_name', 'sic_code', 'title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality',
   'address_line1', 'address_line2', 'city', 'postcode', 'country',
   'kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start',
-  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc'];
+  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc', 'residence_card'];
 const NUMERIC = ['price', 'cost'];
 const DATES = ['dob', 'incorporated_on', 'paid_on'];
 const STATUS_KEYS = V.STATUSES.map(s => s[0]);
@@ -119,7 +120,8 @@ app.post('/apply', async (req, res, next) => {
     const body = { ...req.body };
     delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
     const o = clean(body);
-    const required = ['title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality', 'address_line1', 'address_line2', 'city', 'postcode', 'country'];
+    const required = ['title', 'first_name', 'last_name', 'dob', 'phone', 'nationality'];
+    o.residence_card = req.body.residence_card === 'yes' ? 'yes' : req.body.residence_card === 'no' ? 'no' : null;
     if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
     await insertOrder(await withDefaults(o), 'client');
     res.send(V.thanksPage());
@@ -349,5 +351,5 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-init().then(() => { mail.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
+init().then(() => { mail.start(); bot.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });

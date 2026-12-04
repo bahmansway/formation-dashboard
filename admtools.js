@@ -126,7 +126,12 @@ async function createMailboxForOrder(order, baseUrl, passwordFor) {
   if (!password) throw new Error('No mailbox password (set the pattern in Settings)');
   await api('mail/box/create/save', { mail_id: domain.id, login, password, check_spam_level: 'medium' });
   const email = `${login}@${domain.domain}`;
-  const box = (await listBoxes(domain.id, login)).find(b => b.email.toLowerCase().split('@')[0] === login || b.email.toLowerCase() === email);
+  // the new box can take a moment to appear in the list
+  let box = null;
+  for (let i = 0; i < 6 && !box; i++) {
+    if (i) await new Promise(r => setTimeout(r, 2000));
+    box = (await listBoxes(domain.id)).find(b => b.email.toLowerCase() === email || b.email.toLowerCase().split('@')[0] === login);
+  }
   let hook = { webhook: 'skipped (box id not found)' };
   if (box) {
     try { hook = await ensureWebhook(domain.id, box.id, baseUrl); }

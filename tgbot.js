@@ -1,0 +1,101 @@
+// Telegram bot commands (long polling). Only answers the owner's chat (TELEGRAM_CHAT_ID).
+//  📊 Status  — all orders by status, open ones with their last email
+//  📬 Mailbox — pick a client, see the latest emails in their mailbox (with Onfido link / PVC / login code)
+const { pool, getSettings } = require('./db');
+const mail = require('./mailwatch');
+
+const env = k => process.env[k];
+const STATUS = { new: 'New', paid: 'Paid', submitted: 'Details submitted', id_check: 'Waiting ID', incorporated: 'Incorporated', cancelled: 'Cancelled' };
+const KEYBOARD = { keyboard: [[{ text: '📊 Status' }, { text: '📬 Mailbox' }]], resize_keyboard: true };
+
+async function call(method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${env('TELEGRAM_BOT_TOKEN')}/${method}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+  });
+  return r.json().catch(() => ({}));
+}
+const send = (text, extra = {}) => call('sendMessage', { chat_id: env('TELEGRAM_CHAT_ID'), text, disable_web_page_preview: true, ...extra });
+const ago = d => { if (!d) return ''; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+
+async function statusText() {
+  const { rows } = await pool.query(`SELECT o.*, (SELECT subject FROM mail_seen m WHERE m.order_id=o.id ORDER BY received_at DESC LIMIT 1) AS last_subject,
+    (SELECT received_at FROM mail_seen m WHERE m.order_id=o.id ORDER BY received_at DESC LIMIT 1) AS last_at FROM orders o ORDER BY o.id DESC LIMIT 200`);
+  const counts = {};
+  rows.forEach(o => { counts[o.status] = (counts[o.status] || 0) + 1; });
+  const lines = ['📊 Orders: ' + Object.entries(counts).map(([k, n]) => `${STATUS[k] || k} ${n}`).join(' · ')];
+  const open = rows.filter(o => !['incorporated', 'cancelled'].includes(o.status));
+  if (open.length) lines.push('');
+  open.slice(0, 25).forEach(o => {
+    lines.push(`#${o.id} ${o.company_name} — ${STATUS[o.status] || o.status}${o.order_ref ? ' · 1F ' + o.order_ref : ''}${o.pvc ? ' · PVC ✓' : ''}`);
+    if (o.last_subject) lines.push(`   ✉️ ${o.last_subject.slice(0, 70)} (${ago(o.last_at)})`);
+  });
+  const done = rows.filter(o => o.status === 'incorporated').slice(0, 5);
+  if (done.length) { lines.push('', 'Latest incorporated:'); done.forEach(o => lines.push(`✅ ${o.company_name}${o.company_number ? ' · ' + o.company_number : ''}`)); }
+  return lines.join('\n');
+}
+
+async function mailboxPicker() {
+  const { rows } = await pool.query(`SELECT id, company_name, email, status FROM orders WHERE email IS NOT NULL
+    ORDER BY (status IN ('incorporated','cancelled')), id DESC LIMIT 30`);
+  if (!rows.length) return send('No orders with a mailbox yet.');
+  return send('📬 Whose mailbox?', {
+    reply_markup: { inline_keyboard: rows.map(o => [{ text: `#${o.id} ${o.company_name.replace(/ LTD$/, '')} · ${STATUS[o.status] || o.status}`, callback_data: 'mb:' + o.id }]) },
+  });
+}
+
+async function mailboxText(id) {
+  const { rows } = await pool.query('SELECT * FROM orders WHERE id=$1', [id]);
+  const o = rows[0];
+  if (!o) return 'Order not found';
+  const st = await getSettings();
+  const pass = mail.decrypt(o.mailbox_password) || mail.patternPassword(o, st.mailbox_password_pattern);
+  let list;
+  try { list = await mail.latestEmails(o.email, pass, 6); }
+  catch (e) { return `📬 ${o.email}\nCould not open the mailbox: ${e.message}`; }
+  const lines = [`📬 ${o.company_name}`, o.email, ''];
+  if (!list.length) lines.push('Mailbox is empty.');
+  list.forEach(m => {
+    lines.push(`• ${new Date(m.date).toLocaleString('en-GB', { timeZone: 'Asia/Baku', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — ${m.subject}`);
+    lines.push(`  from ${m.from}`);
+    if (m.otp) lines.push(`  🔐 Login code: ${m.otp}`);
+    if (m.code) lines.push(`  🔑 PVC: ${m.code}`);
+    if (m.onfido) lines.push(`  🪪 ${m.onfido}`);
+  });
+  return lines.join('\n');
+}
+
+let offset = 0, started = false;
+async function loop() {
+  while (true) {
+    try {
+      const j = await call('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
+      for (const u of j.result || []) {
+        offset = u.update_id + 1;
+        const chatId = String((u.message && u.message.chat.id) || (u.callback_query && u.callback_query.message.chat.id) || '');
+        if (chatId !== String(env('TELEGRAM_CHAT_ID'))) continue; // only the owner
+        if (u.callback_query) {
+          await call('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'Opening mailbox…' });
+          const m = /^mb:(\d+)$/.exec(u.callback_query.data || '');
+          if (m) await send(await mailboxText(m[1]));
+          continue;
+        }
+        const t = String(u.message.text || '').trim().toLowerCase();
+        if (t.includes('status')) await send(await statusText(), { reply_markup: KEYBOARD });
+        else if (t.includes('mail')) await mailboxPicker();
+        else await send('Choose: 📊 Status or 📬 Mailbox', { reply_markup: KEYBOARD });
+      }
+    } catch (e) {
+      console.error('tgbot', e.message);
+      await new Promise(r => setTimeout(r, 5000));
+    }
+  }
+}
+
+function start() {
+  if (started || !env('TELEGRAM_BOT_TOKEN') || !env('TELEGRAM_CHAT_ID')) return;
+  started = true;
+  call('setMyCommands', { commands: [{ command: 'status', description: 'All orders and statuses' }, { command: 'mail', description: "Read a client's mailbox" }] }).catch(() => {});
+  loop();
+}
+
+module.exports = { start, statusText, mailboxText };

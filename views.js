@@ -88,7 +88,7 @@ ${az ? field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
 ${field('phone', L('Phone', 'Telefon'), o, { required: true })}
 </div>
-<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
+${az ? '' : `<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
 <p class="hint">${L('Must be the real residential address.', 'Həqiqi yaşadığınız ünvan olmalıdır.')}</p>
 <div class="grid">
 ${field('address_line1', L('House / flat number', 'Ev / mənzil nömrəsi'), o, { required: true, attrs: 'placeholder="23/4"' })}
@@ -96,7 +96,10 @@ ${field('address_line2', L('Street', 'Küçə'), o, { required: true, attrs: 'pl
 ${field('city', L('City', 'Şəhər'), o, { required: true })}
 ${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
 ${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, true)}
-</div>`;
+</div>`}
+<h2>${L('Residence card', 'Yaşayış kartı')}</h2>
+<div class="grid"><label><span>${L('Do you have a residence card (outside Azerbaijan)?', 'Yaşayış kartınız var?')}${az ? ' *' : ''}</span>
+<select name="residence_card" ${az ? 'required' : ''}><option value="">—</option><option value="yes" ${o.residence_card === 'yes' ? 'selected' : ''}>${az ? 'Bəli / Yes' : 'Yes'}</option><option value="no" ${o.residence_card === 'no' ? 'selected' : ''}>${az ? 'Xeyr / No' : 'No'}</option></select></label></div>`;
 }
 
 function kycFields(o) {

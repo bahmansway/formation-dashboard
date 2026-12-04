@@ -257,4 +257,27 @@ async function handleWebhook(data) {
   return { ok: true, order: id };
 }
 
-module.exports = { classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+// Latest N emails of one mailbox (any sender) for the Telegram bot
+async function latestEmails(user, pass, n = 6) {
+  const client = new ImapFlow({ host: env('MAIL_HOST'), port: Number(env('MAIL_PORT', 993)), secure: env('MAIL_SECURE', 'true') !== 'false', auth: { user, pass }, logger: false, socketTimeout: 60000 });
+  const out = [];
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const total = client.mailbox.exists || 0;
+      if (total) {
+        for await (const msg of client.fetch(`${Math.max(1, total - n + 1)}:*`, { envelope: true, source: true })) {
+          const parsed = await simpleParser(msg.source);
+          const m = { from: (msg.envelope.from || []).map(a => a.address).join(','), subject: msg.envelope.subject || '(no subject)', date: msg.envelope.date,
+            links: extractLinks(parsed), code: extractCode(parsed), text: (parsed.text || '').replace(/\s+/g, ' ').slice(0, 4000) };
+          classify(m);
+          out.push(m);
+        }
+      }
+    } finally { lock.release(); }
+  } finally { await client.logout().catch(() => {}); }
+  return out.reverse();
+}
+
+module.exports = { latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
