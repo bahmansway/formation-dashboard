@@ -121,7 +121,7 @@ app.post('/apply', async (req, res, next) => {
     const body = { ...req.body };
     delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
     const o = clean(body);
-    const required = ['title', 'first_name', 'last_name', 'dob', 'phone', 'nationality'];
+    const required = ['title', 'first_name', 'last_name', 'dob', 'nationality'];
     o.residence_card = [].concat(req.body.residence_card || []).includes('yes') ? 'yes' : 'no';
     if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
     await insertOrder(await withDefaults(o), 'client');
