@@ -62,6 +62,7 @@ function clean(body) {
     }
   }
   if (o.company_name) o.company_name = o.company_name.toUpperCase();
+  if ('residence_card' in body) o.residence_card = [].concat(body.residence_card).includes('yes') ? 'yes' : 'no';
   return o;
 }
 
@@ -121,7 +122,7 @@ app.post('/apply', async (req, res, next) => {
     delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
     const o = clean(body);
     const required = ['title', 'first_name', 'last_name', 'dob', 'phone', 'nationality'];
-    o.residence_card = req.body.residence_card === 'yes' ? 'yes' : req.body.residence_card === 'no' ? 'no' : null;
+    o.residence_card = [].concat(req.body.residence_card || []).includes('yes') ? 'yes' : 'no';
     if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
     await insertOrder(await withDefaults(o), 'client');
     res.send(V.thanksPage());

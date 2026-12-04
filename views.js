@@ -84,10 +84,9 @@ ${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
 ${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
 ${field('dob', L('Date of birth', 'Doğum tarixi'), o, { type: 'date', required: true })}
 ${listSelect('nationality', L('Nationality', 'Vətəndaşlıq'), LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
-${az ? field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type: 'email', required: true })
-  : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
+${az ? '' : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
-${field('phone', L('Phone', 'Telefon'), o, { required: true })}
+${az ? '' : field('phone', 'Phone', o, { required: true })}
 </div>
 ${az ? '' : `<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
 <p class="hint">${L('Must be the real residential address.', 'Həqiqi yaşadığınız ünvan olmalıdır.')}</p>
@@ -98,9 +97,8 @@ ${field('city', L('City', 'Şəhər'), o, { required: true })}
 ${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
 ${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, true)}
 </div>`}
-<h2>${L('Residence card', 'Yaşayış kartı')}</h2>
-<div class="grid"><label><span>${L('Do you have a residence card (outside Azerbaijan)?', 'Yaşayış kartınız var?')}${az ? ' *' : ''}</span>
-<select name="residence_card" ${az ? 'required' : ''}><option value="">—</option><option value="yes" ${o.residence_card === 'yes' ? 'selected' : ''}>${az ? 'Bəli / Yes' : 'Yes'}</option><option value="no" ${o.residence_card === 'no' ? 'selected' : ''}>${az ? 'Xeyr / No' : 'No'}</option></select></label></div>`;
+<input type="hidden" name="residence_card" value="no">
+<label class="check"><input type="checkbox" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${L('I have a residence card (outside Azerbaijan)', 'Yaşayış kartım var (Azərbaycandan kənarda)')}</label>`;
 }
 
 function kycFields(o) {
