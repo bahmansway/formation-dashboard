@@ -307,7 +307,14 @@ app.get('/api/orders', apiAuth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 app.get('/api/orders/:id', apiAuth, async (req, res, next) => {
-  try { const o = await getOrder(req.params.id); o ? res.json(o) : res.status(404).json({ error: 'not found' }); } catch (e) { next(e); }
+  try {
+    const o = await getOrder(req.params.id);
+    if (!o) return res.status(404).json({ error: 'not found' });
+    // 1st Formations account password = same pattern as the mailbox (e.g. Tarana2026.)
+    const { rows } = await pool.query('SELECT mailbox_password FROM orders WHERE id=$1', [o.id]);
+    o.account_password = mail.decrypt(rows[0].mailbox_password) || mail.patternPassword(o, (await getSettings()).mailbox_password_pattern);
+    res.json(o);
+  } catch (e) { next(e); }
 });
 app.post('/api/orders/:id', apiAuth, async (req, res, next) => {
   try {

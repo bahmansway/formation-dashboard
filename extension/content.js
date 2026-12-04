@@ -154,6 +154,9 @@
     put('[name=user-firstname]', o.first_name, log, 'First name');
     put('[name=user-lastname]', o.last_name, log, 'Last name');
     put('[name=user-phone]', o.phone, log, 'Phone');
+    // Account password: always replace (Chrome often autofills the previous client's password)
+    const pw = q('[name=user-password], #efUserPasswordInput');
+    if (pw && o.account_password) { setValue(pw, o.account_password); pw.dispatchEvent(new Event('blur', { bubbles: true })); log.push('Password (' + o.first_name + '2026. pattern)'); }
     // Billing address: open the "Add Address" window if needed, then fill it.
     if (!q('#_Street')) {
       const btn = qa('button').find(b => norm(b.innerText) === 'enter address');
@@ -170,7 +173,7 @@
       await sleep(300);
       click('#efSubmitNewAddressButton', log, 'Clicked “Add this address”');
     }
-    log.push('→ Client types the password, ticks Terms and pays.');
+    log.push('→ Enter the card, tick Terms and Pay Now.');
   }
 
   async function fillAddressStep(o, log) {
@@ -383,7 +386,7 @@
       last = sig;
       await sleep(700);
       await fillPage();
-      if (p.startsWith('/payment-gateway')) msg($('fd-msg').textContent + '\n\nAuto: now type the password and card, tick Terms, Pay Now.');
+      if (p.startsWith('/payment-gateway')) msg($('fd-msg').textContent + '\n\nAuto: enter the card, tick Terms, Pay Now.');
     }, 1500);
   })();
 })();
