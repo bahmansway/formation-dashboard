@@ -109,6 +109,7 @@ async function scanMailbox({ user, pass }, sinceDate, filterTo) {
           messageId: msg.envelope.messageId || `${user}:${uid}`,
           from, to, subject: msg.envelope.subject || '', date: msg.envelope.date,
           links: extractLinks(mail), code: extractCode(mail),
+          text: (mail.text || '').replace(/\s+/g, ' ').slice(0, 4000),
         });
       }
     } finally { lock.release(); }
@@ -116,14 +117,30 @@ async function scanMailbox({ user, pass }, sinceDate, filterTo) {
   return found;
 }
 
+// Only three kinds of email go to Telegram: Onfido link, Companies House personal code, incorporation done.
+function classify(m) {
+  const from = String(m.from || ''), subj = String(m.subject || ''), text = String(m.text || '');
+  const onfido = (m.links || []).find(u => /onfido/i.test(u));
+  if (onfido) { m.onfido = onfido; return 'onfido'; }
+  if (m.code && /companieshouse|gov\.uk/i.test(from + ' ' + text)) return 'pvc';
+  if (/1stformations/i.test(from) && /incorporat|has been registered|is now registered|registration (is )?complete|order (is )?complete|fulfil|congratulations/i.test(subj + ' ' + text.slice(0, 600))) {
+    const num = (text.match(/(?:company|registration) (?:registration )?(?:number|no\.?)[\s\S]{0,25}?\b((?:[A-Z]{2})?\d{6,8})\b/i) || [])[1];
+    m.companyNumber = num ? (num.length < 8 && /^\d+$/.test(num) ? num.padStart(8, '0') : num) : null;
+    return 'incorporated';
+  }
+  return null;
+}
+
 let running = false;
-async function checkAll(reason = 'schedule') {
+async function checkAll(reason = 'schedule', onlyOrderId = null) {
   if (running) return { skipped: true };
   running = true;
   const summary = { checked: 0, newMessages: 0, errors: [] };
   try {
     if (!env('MAIL_HOST')) throw new Error('MAIL_HOST not set');
-    const { rows: orders } = await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check') AND email IS NOT NULL`);
+    const { rows: orders } = onlyOrderId
+      ? await pool.query('SELECT * FROM orders WHERE id=$1 AND email IS NOT NULL', [onlyOrderId])
+      : await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check') AND email IS NOT NULL`);
     if (!orders.length) return summary;
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 21); // last 3 weeks
     const results = []; // [order, message]
@@ -149,18 +166,29 @@ async function checkAll(reason = 'schedule') {
       } catch (e) { summary.errors.push(`${o.email}: ${e.message}`); }
     }
     for (const [o, m] of results) {
+      const kind = classify(m);
       const ins = await pool.query(
-        `INSERT INTO mail_seen (message_id, order_id, subject, links, code, received_at) VALUES ($1,$2,$3,$4,$5,$6)
+        `INSERT INTO mail_seen (message_id, order_id, subject, links, code, snippet, received_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (message_id, order_id) DO NOTHING RETURNING id`,
-        [m.messageId, o.id, m.subject, m.links.join('\n'), m.code, m.date || new Date()]);
+        [m.messageId, o.id, m.subject, m.links.join('\n'), m.code, (kind ? '[' + kind + '] ' : '') + (m.text || '').slice(0, 300), m.date || new Date()]);
       if (!ins.rows.length) continue; // already handled
       summary.newMessages++;
-      await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${m.subject}${m.code ? ' (code found)' : ''}`]);
-      if (m.code) await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1 AND pvc IS NULL', [o.id, m.code]);
-      const lines = [`📩 ${o.company_name}`, `${o.first_name} ${o.last_name} · ${o.email}`, `Subject: ${m.subject}`];
-      if (m.code) lines.push(`Personal code (PVC): ${m.code}`);
-      if (m.links.length) lines.push('', ...m.links.slice(0, 3));
-      const t = await telegram(lines.join('\n'));
+      await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${m.subject}${kind ? ' [' + kind + ']' : ''}`]);
+      if (!kind) continue; // saved on the order, but not sent to Telegram
+      const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
+      let text;
+      if (kind === 'onfido') {
+        text = `🪪 ID verification link\n${head}\n\n${m.onfido}\n\nForward this link to the client.`;
+      } else if (kind === 'pvc') {
+        await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1', [o.id, m.code]);
+        text = `🔑 Personal code (PVC)\n${head}\n\n${m.code}\n\nEnter it in the client's 1st Formations account.`;
+      } else if (kind === 'incorporated') {
+        await pool.query(`UPDATE orders SET status='incorporated', incorporated_on=COALESCE(incorporated_on, CURRENT_DATE),
+          company_number=COALESCE(company_number, $2), updated_at=now() WHERE id=$1`, [o.id, m.companyNumber || null]);
+        await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Status → Incorporated (from email)']);
+        text = `✅ Company incorporated\n${head}${m.companyNumber ? '\nCompany number: ' + m.companyNumber : ''}\n\nSubject: ${m.subject}`;
+      }
+      const t = await telegram(text);
       if (!t.ok) summary.errors.push('telegram: ' + t.error);
     }
     await pool.query("INSERT INTO settings(key,value) VALUES('mail_last_check',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
@@ -197,29 +225,14 @@ async function handleWebhook(data) {
   const from = String(data.from || '');
   if (!SENDERS.test(from)) return { ignored: 'sender' };
   const mailbox = String(data.mailbox || data.to || '').toLowerCase().trim();
-  const { rows } = await pool.query('SELECT * FROM orders WHERE lower(email)=$1 ORDER BY id DESC LIMIT 1', [mailbox]);
-  const o = rows[0];
-  if (!o) return { ignored: 'no order for ' + mailbox };
-  const snippet = String(data.snippet || '');
-  const fake = { text: snippet, html: '' };
-  const links = extractLinks(fake);
-  const code = extractCode(fake);
-  const ins = await pool.query(
-    `INSERT INTO mail_seen (message_id, order_id, subject, links, code, snippet, received_at) VALUES ($1,$2,$3,$4,$5,$6,now())
-     ON CONFLICT (message_id, order_id) DO NOTHING RETURNING id`,
-    [data.message_id || `${mailbox}:${data.uid}`, o.id, data.subject || '', links.join('\n'), code, snippet.slice(0, 1000)]);
-  if (!ins.rows.length) return { duplicate: true };
-  await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${data.subject || ''}`]);
-  if (code) await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1 AND pvc IS NULL', [o.id, code]);
-  const lines = [`📩 ${o.company_name}`, `${o.first_name} ${o.last_name} · ${o.email}`, `From: ${from}`, `Subject: ${data.subject || ''}`];
-  if (code) lines.push(`Personal code (PVC): ${code}`);
-  if (snippet) lines.push('', snippet.slice(0, 500));
-  if (links.length) lines.push('', ...links.slice(0, 3));
-  else lines.push('', 'Open the mailbox (WebMail) to click the link.');
-  await telegram(lines.join('\n'));
-  // If we can log in to this mailbox, fetch the full email for the real links shortly after.
-  if (o.mailbox_password) setTimeout(() => checkAll('webhook').catch(() => {}), 30000);
-  return { ok: true, order: o.id };
+  const { rows } = await pool.query('SELECT id FROM orders WHERE lower(email)=$1 ORDER BY id DESC LIMIT 1', [mailbox]);
+  if (!rows[0]) return { ignored: 'no order for ' + mailbox };
+  // The webhook only carries a preview, so read the full email from that mailbox now (links, code).
+  const id = rows[0].id;
+  setTimeout(function retry(n = 0) {
+    checkAll('webhook', id).then(r => { if (r && r.skipped && n < 10) setTimeout(() => retry(n + 1), 20000); }).catch(() => {});
+  }, 15000);
+  return { ok: true, order: id };
 }
 
-module.exports = { patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+module.exports = { classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
