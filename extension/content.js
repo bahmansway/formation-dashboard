@@ -322,6 +322,54 @@
   }
   $('fd-fill').onclick = fillPage;
 
+
+  // Click the page's own "next" button. Never on checkout payment or the final KYC Submit.
+  function clickNext() {
+    const el = [...document.querySelectorAll('#nextstep')].find(visible);
+    if (!el) return false;
+    const href = el.tagName === 'A' ? el.getAttribute('href') : null;
+    el.click();
+    if (href && href !== '#' && !href.startsWith('javascript')) setTimeout(() => { if (document.contains(el)) location.href = href; }, 2500);
+    return true;
+  }
+  const ticked = id => { const e = document.getElementById(id); return !!(e && e.checked); };
+  async function advance() {
+    const p = location.pathname, s = step();
+    if (!p.startsWith('/formation-page')) return 'stop';
+    await sleep(600);
+    // Particulars: wait for name check + SIC
+    if (q('#ef-company-name')) {
+      const okName = /is available for registration/i.test(document.body.innerText);
+      const okSic = /\d{5}/.test((document.querySelector('.ef-sic-codes-selected') || {}).innerText || '');
+      if (okName && okSic) return clickNext() ? 'next' : 'no button';
+      return 'waiting: name/SIC';
+    }
+    if (s === 'registered-address' || s === 'trading-address') return clickNext() ? 'next' : 'no button';
+    if (s === 'appointments') {
+      if (q('#officer-topdog')) {
+        if (!ticked('consent-to-act')) return 'tick “The officers confirm they have consented” — I continue after that';
+        click('#officer-submit-position-tab'); return 'next';
+      }
+      if (q('#officer-firstname')) {
+        if (!ticked('authentication-consent')) return 'tick “Authentication Consent” — I continue after that';
+        click('#officer-submit-details-tab'); return 'next';
+      }
+      if (q('#officer-submit-addressing-tab')) { click('#officer-submit-addressing-tab'); return 'next'; }
+      if (q('#ef-psc-question-1')) { click('#officer-submit-nature-of-control-tab'); return 'next'; }
+      if (q('#officer-holdings-qty') && q('#cc-save-holding-btn')) { click('#cc-save-holding-btn'); return 'saved holding'; }
+      if (q('#cc-holder-save-btn')) { click('#cc-holder-save-btn'); return 'next'; }
+      // officer list with someone appointed → continue
+      if (/Current Appointments/i.test(document.body.innerText) && qa('button').some(b => norm(b.innerText) === 'remove')) return clickNext() ? 'next' : 'no button';
+      return 'waiting';
+    }
+    if (s === 'review') {
+      if (!ticked('terms-lawful-activity')) return 'tick “activities are lawful” — I continue after that';
+      click('#go-to-cart'); return 'next';
+    }
+    // documents, business-banking, business-services, final-upsell …
+    return clickNext() ? 'next' : 'no button';
+  }
+
   // ---------- automatic mode (started by "Pay at 1st Formations" in the dashboard) ----------
   const autoKey = 'fdAuto';
   const getAuto = () => chrome.storage.local.get([autoKey, 'fdOrder', 'fdNeedBasket']);
@@ -338,7 +386,10 @@
   function pageSignature() {
     const keys = ['ef-company-name', 'efForwardingAddressChooseButton', 'officer-topdog', 'officer-firstname', 'officer-submit-addressing-tab',
       'ef-psc-question-1', 'officer-holdings-qty', 'kyc_order_other_reason', 'user-firstname'];
-    return location.pathname + '|' + step() + '|' + keys.filter(k => visible(document.getElementById(k) || document.querySelector(`[name="${k}"]`))).join(',');
+    const ticks = ['consent-to-act', 'authentication-consent', 'terms-lawful-activity'].map(id => { const e = document.getElementById(id); return e && visible(e) && e.checked ? id : ''; }).join('');
+    const holderNext = visible(document.getElementById('cc-holder-save-btn')) ? 'holderNext' : '';
+    const officers = qa('button').some(b => norm(b.innerText) === 'add officer') ? 'list' : '';
+    return location.pathname + '|' + step() + '|' + keys.filter(k => visible(document.getElementById(k) || document.querySelector(`[name="${k}"]`))).join(',') + '|' + ticks + holderNext + officers;
   }
 
   (async () => {
@@ -386,6 +437,12 @@
       last = sig;
       await sleep(700);
       await fillPage();
+      if (p.startsWith('/formation-page')) {
+        await sleep(1200);
+        const r = await advance();
+        if (!/^(next|saved)/.test(r)) msg($('fd-msg').textContent + '\n\nAuto: ' + r);
+      }
+      if (p.startsWith('/cart')) msg($('fd-msg').textContent + '\n\nAuto: check and click Submit.');
       if (p.startsWith('/payment-gateway')) msg($('fd-msg').textContent + '\n\nAuto: enter the card, tick Terms, Pay Now.');
     }, 1500);
   })();
