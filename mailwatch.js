@@ -67,7 +67,7 @@ function extractLinks(mail) {
   const urls = new Set();
   for (const m of html.matchAll(/href="([^"]+)"/gi)) urls.add(m[1].replace(/&amp;/g, '&'));
   for (const m of text.matchAll(/https?:\/\/[^\s<>()"]+/gi)) urls.add(m[0]);
-  const all = [...urls].filter(u => /^https?:/i.test(u) && !/unsubscribe|facebook|twitter|linkedin|instagram|youtube|trustpilot|\.png|\.jpg|privacy|cookie/i.test(u));
+  const all = [...urls].filter(u => /^https?:/i.test(u) && !/unsubscribe|facebook|twitter|linkedin|instagram|youtube|trustpilot|hubspotlinks|vimeo|\.png|\.jpg|privacy|cookie/i.test(u));
   // Most relevant first: verification / identity / code links
   const score = u => (/verif|identity|idv|onelogin|personal-code|account\.gov|yoti|onfido|kyc/i.test(u) ? 0 : 1);
   return all.sort((a, b) => score(a) - score(b)).slice(0, 5);
@@ -121,6 +121,12 @@ async function scanMailbox({ user, pass }, sinceDate, filterTo) {
 function classify(m) {
   const from = String(m.from || ''), subj = String(m.subject || ''), text = String(m.text || '');
   const onfido = (m.links || []).find(u => /onfido/i.test(u));
+  // Verification failed / document rejected / reminder: client must act again
+  if (/1stformations|onfido/i.test(from) && /reject|action required|not (yet )?(been )?verified|unable to (accept|verify)|could not (be )?verif|failed|resubmit|different document|reminder|expir|still (need|waiting)|outstanding/i.test(subj + ' ' + text.slice(0, 800))) {
+    m.onfido = onfido || (m.links || []).find(u => /sign-in|orders\.1stformations/i.test(u)) || null;
+    m.reason = (text.match(/(Address Document Rejected[^.]*|Identity Document Rejected[^.]*|[^.]*(?:reject|unable to accept|not verified)[^.]*\.)/i) || [])[0] || '';
+    return 'rejected';
+  }
   if (onfido) { m.onfido = onfido; return 'onfido'; }
   if (m.code && /companieshouse|gov\.uk/i.test(from + ' ' + text)) return 'pvc';
   if (/1stformations/i.test(from) && /incorporat|has been registered|is now registered|registration (is )?complete|order (is )?complete|fulfil|congratulations/i.test(subj + ' ' + text.slice(0, 600))) {
@@ -177,7 +183,9 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       if (!kind) continue; // saved on the order, but not sent to Telegram
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
       let text;
-      if (kind === 'onfido') {
+      if (kind === 'rejected') {
+        text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.`;
+      } else if (kind === 'onfido') {
         text = `🪪 ID verification link\n${head}\n\n${m.onfido}\n\nForward this link to the client.`;
       } else if (kind === 'pvc') {
         await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1', [o.id, m.code]);
