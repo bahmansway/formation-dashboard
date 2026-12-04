@@ -83,7 +83,9 @@ ${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
 ${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
 ${field('dob', L('Date of birth', 'Doğum tarixi'), o, { type: 'date', required: true })}
 ${listSelect('nationality', L('Nationality', 'Vətəndaşlıq'), LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
-${field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type: 'email', required: true })}
+${az ? field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type: 'email', required: true })
+  : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
+${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
 ${field('phone', L('Phone', 'Telefon'), o, { required: true })}
 </div>
 <h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
@@ -112,7 +114,7 @@ ${select('kyc_trading_start', 'When start trading', TRADING, o)}
 function orderForm(o, isNew) {
   return layout(isNew ? 'New order' : o.company_name, `
 <div class="row-between"><h1>${isNew ? 'New order' : esc(o.company_name)} ${isNew ? '' : badge(o.status)}</h1>
-${isNew ? '' : `<div class="actions" style="margin:0"><form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
+${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method="post" action="/orders/${o.id}/create-mailbox" style="margin:0"><button type="submit">Create mailbox</button></form>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
@@ -193,6 +195,8 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 <tr><th>Last check</th><td>${esc(s.mail_last_check || 'never')}</td></tr>
 </table>
 <div class="actions"><form method="post" action="/mail/check" style="margin:0"><button>Check mail now</button></form>
+<form method="post" action="/adm/check" style="margin:0"><button class="btn ghost" type="submit">Check adm.tools API</button></form>
+<form method="post" action="/adm/sync-webhooks" style="margin:0"><button class="btn ghost" type="submit">Add all mailboxes to webhooks</button></form>
 <form method="post" action="/mail/telegram-test" style="margin:0"><button class="btn ghost" type="submit">${m.telegramChat ? 'Send Telegram test' : 'Find my Telegram chat id'}</button></form></div>
 <p><b>All domains → one place:</b> in adm.tools create one webhook per mail domain (Mail → domain → Webhooks → Create): URL <code>${esc(baseUrl)}/hooks/mail</code>, all mailboxes, event “New email in mailbox”. Put every webhook token in Railway as MAIL_WEBHOOK_TOKEN, comma separated. Emails then arrive here and in Telegram instantly; with the mailbox password saved on the order, the full link is fetched too.</p>
 <p class="hint">Railway variables: MAIL_HOST (mail.adm.tools), MAIL_PORT (993), MAIL_USER + MAIL_PASSWORD (only for one admin inbox), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, MAIL_WEBHOOK_TOKEN, ADM_ACCOUNT_ID.</p></div>
@@ -203,6 +207,7 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 <label>SIC label<input name="default_sic_label" value="${esc(s.default_sic_label)}"></label>
 <label>KYC trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
 <label>Mailbox password pattern<input name="mailbox_password_pattern" value="${esc(s.mailbox_password_pattern)}"><small>{First} = first name with capital letter</small></label>
+<label>Client mail domains<input name="client_mail_domains" value="${esc(s.client_mail_domains)}" placeholder="empty = all domains"><small>Comma separated, e.g. brevian.uk, kinetra.online. New mailboxes go to a random one.</small></label>
 <label>KYC trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
 </div><div class="actions"><button>Save settings</button></div></form>
 <div class="card"><h2>KYC wording (new for every order)</h2>

@@ -6,6 +6,7 @@ const { pool, init, getSettings, DEFAULT_SETTINGS } = require('./db');
 const V = require('./views');
 const { generateKyc } = require('./wording');
 const mail = require('./mailwatch');
+const adm = require('./admtools');
 
 const app = express();
 app.set('trust proxy', true);
@@ -162,6 +163,9 @@ app.post('/orders', auth, async (req, res, next) => {
   try {
     const id = await insertOrder(await withDefaults(clean(req.body)), 'admin');
     await saveMailboxPassword(id, req.body);
+    if (req.body.create_mailbox && !(req.body.email || '').trim()) {
+      try { await createMailbox(id, req); } catch (e) { await logEvent(id, 'Mailbox not created: ' + e.message); }
+    }
     res.redirect('/orders/' + id);
   } catch (e) { next(e); }
 });
@@ -197,6 +201,29 @@ app.get('/orders/:id/mailbox-password', auth, async (req, res, next) => {
     const o = rows[0];
     res.json({ password: o ? (mail.decrypt(o.mailbox_password) || mail.patternPassword(o, (await getSettings()).mailbox_password_pattern)) : null });
   } catch (e) { next(e); }
+});
+async function createMailbox(id, req) {
+  const o = await getOrder(id);
+  const st = await getSettings();
+  const r = await adm.createMailboxForOrder(o, baseUrl(req), x => mail.patternPassword(x, st.mailbox_password_pattern));
+  await pool.query('UPDATE orders SET email=$2, updated_at=now() WHERE id=$1', [id, r.email]);
+  await logEvent(id, `Mailbox created: ${r.email} (webhook ${r.webhook})`);
+  return r;
+}
+app.post('/orders/:id/create-mailbox', auth, async (req, res) => {
+  try { await createMailbox(req.params.id, req); }
+  catch (e) { await logEvent(req.params.id, 'Mailbox not created: ' + e.message); }
+  res.redirect('/orders/' + req.params.id);
+});
+app.post('/adm/check', auth, async (req, res) => {
+  let note;
+  try { note = (await adm.diagnose()).join(' · '); } catch (e) { note = 'adm.tools error: ' + e.message; }
+  res.redirect('/settings?mail=' + encodeURIComponent(note) + '#mail');
+});
+app.post('/adm/sync-webhooks', auth, async (req, res) => {
+  let note;
+  try { note = 'Webhooks: ' + (await adm.syncAllWebhooks(baseUrl(req))).join(' · '); } catch (e) { note = 'adm.tools error: ' + e.message; }
+  res.redirect('/settings?mail=' + encodeURIComponent(note) + '#mail');
 });
 app.post('/orders/:id/rewording', auth, async (req, res, next) => {
   try {
@@ -300,7 +327,8 @@ app.get('/webhook-confirm.txt', (req, res) => res.type('text/plain').send(proces
 // adm.tools mail webhook → Telegram
 app.post('/hooks/mail', async (req, res) => {
   // One webhook per mail domain → several tokens, comma separated
-  const tokens = (process.env.MAIL_WEBHOOK_TOKEN || '').split(',').map(t => t.trim()).filter(Boolean);
+  const learned = (await getSettings()).webhook_tokens || '';
+  const tokens = (process.env.MAIL_WEBHOOK_TOKEN + ',' + learned).split(',').map(t => t.trim()).filter(t => t && t !== 'undefined');
   const got = req.get('x-webhook-token') || '';
   const ok = tokens.some(t => t.length === got.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(t)));
   if (!ok) return res.status(401).json({ ok: false, error: 'bad token' });

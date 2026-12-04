@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS = {
   default_sic: '47910',
   default_sic_label: 'Retail sale via mail order houses or via Internet',
   mailbox_password_pattern: '{First}2026.',
+  client_mail_domains: '',
   kyc_countries: 'United Kingdom, Poland, Germany',
   kyc_trading_start: 'Immediately',
 };
