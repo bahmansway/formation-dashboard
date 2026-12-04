@@ -9,6 +9,7 @@ const STATUSES = [
   ['paid', 'Paid at 1st Formations'],
   ['submitted', 'Details submitted'],
   ['id_check', 'Waiting ID verification'],
+  ['id_verified', 'ID verified (PVC)'],
   ['incorporated', 'Incorporated'],
   ['cancelled', 'Cancelled'],
 ];

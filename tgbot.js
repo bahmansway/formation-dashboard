@@ -5,7 +5,7 @@ const { pool, getSettings } = require('./db');
 const mail = require('./mailwatch');
 
 const env = k => process.env[k];
-const STATUS = { new: 'New', paid: 'Paid', submitted: 'Details submitted', id_check: 'Waiting ID', incorporated: 'Incorporated', cancelled: 'Cancelled' };
+const STATUS = { new: 'New', paid: 'Paid', submitted: 'Details submitted', id_check: 'Waiting ID', id_verified: 'ID verified ✓', incorporated: 'Incorporated', cancelled: 'Cancelled' };
 const KEYBOARD = { keyboard: [[{ text: '📊 Status' }, { text: '📬 Mailbox' }]], resize_keyboard: true };
 
 async function call(method, body) {
@@ -14,7 +14,11 @@ async function call(method, body) {
   });
   return r.json().catch(() => ({}));
 }
-const send = (text, extra = {}) => call('sendMessage', { chat_id: env('TELEGRAM_CHAT_ID'), text, disable_web_page_preview: true, ...extra });
+const send = async (text, extra = {}) => {
+  const r = await call('sendMessage', { chat_id: String(env('TELEGRAM_CHAT_ID')).trim(), text: text.slice(0, 4000), disable_web_page_preview: true, ...extra });
+  if (!r.ok) console.error('tgbot sendMessage:', r.description);
+  return r;
+};
 const ago = d => { if (!d) return ''; const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 
 async function statusText() {
@@ -69,10 +73,12 @@ async function loop() {
   while (true) {
     try {
       const j = await call('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] });
+      if (!j.ok) { console.error('tgbot getUpdates:', j.error_code, j.description); await new Promise(r => setTimeout(r, 10000)); continue; }
+      if ((j.result || []).length) console.log('tgbot updates:', j.result.length);
       for (const u of j.result || []) {
         offset = u.update_id + 1;
         const chatId = String((u.message && u.message.chat.id) || (u.callback_query && u.callback_query.message.chat.id) || '');
-        if (chatId !== String(env('TELEGRAM_CHAT_ID'))) continue; // only the owner
+        if (chatId !== String(env('TELEGRAM_CHAT_ID') || '').trim()) { console.log('tgbot: ignored chat', chatId); continue; } // only the owner
         if (u.callback_query) {
           await call('answerCallbackQuery', { callback_query_id: u.callback_query.id, text: 'Opening mailbox…' });
           const m = /^mb:(\d+)$/.exec(u.callback_query.data || '');
@@ -94,6 +100,9 @@ async function loop() {
 function start() {
   if (started || !env('TELEGRAM_BOT_TOKEN') || !env('TELEGRAM_CHAT_ID')) return;
   started = true;
+  console.log('tgbot: starting');
+  // a webhook on the bot would block getUpdates
+  call('deleteWebhook', { drop_pending_updates: false }).then(r => console.log('tgbot deleteWebhook:', r.ok, r.description || '')).catch(() => {});
   call('setMyCommands', { commands: [{ command: 'status', description: 'All orders and statuses' }, { command: 'mail', description: "Read a client's mailbox" }] }).catch(() => {});
   loop();
 }

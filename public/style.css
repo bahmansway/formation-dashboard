@@ -64,3 +64,5 @@ code.big{font-size:15px;display:inline-block;padding:8px 12px;user-select:all}
 @media(max-width:700px){.top{gap:8px;padding:0 12px;overflow:auto}main{padding:14px}.search input{min-width:0}}
 .sample{border-top:1px dashed var(--line);padding:10px 0}.sample p{margin:2px 0}
 button.btn.ghost{color:var(--ink)}
+
+.b-id_verified{background:#e6f6ff;color:#0369a1}

@@ -143,6 +143,24 @@ function classify(m) {
   return null;
 }
 
+// "ID verified" signals: Companies House "Your identity has been verified", or 1st Formations "received your successful ID verification"
+function isVerified(m) {
+  const t = String(m.subject || '') + ' ' + String(m.text || '').slice(0, 1500);
+  return /your identity has been verified|received your successful id verification|id verification (was |has been )?successful|pvc collected/i.test(t);
+}
+async function markVerified(id) {
+  const r = await pool.query(`UPDATE orders SET status='id_verified', updated_at=now() WHERE id=$1 AND status IN ('submitted','id_check') RETURNING id`, [id]);
+  if (r.rows.length) await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [id, 'Status → ID verified (from email)']);
+}
+// One-off on start: orders whose saved emails already show verification
+async function backfillStatuses() {
+  const { rows } = await pool.query(`SELECT DISTINCT o.id FROM orders o JOIN mail_seen m ON m.order_id=o.id
+    WHERE o.status IN ('submitted','id_check') AND (m.code IS NOT NULL OR o.pvc IS NOT NULL
+      OR m.subject ~* 'identity has been verified' OR m.snippet ~* '(received your successful id verification|identity has been verified)')`);
+  for (const r of rows) await markVerified(r.id);
+  return rows.length;
+}
+
 let running = false;
 async function checkAll(reason = 'schedule', onlyOrderId = null) {
   if (running) return { skipped: true };
@@ -152,7 +170,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
     if (!env('MAIL_HOST')) throw new Error('MAIL_HOST not set');
     const { rows: orders } = onlyOrderId
       ? await pool.query('SELECT * FROM orders WHERE id=$1 AND email IS NOT NULL', [onlyOrderId])
-      : await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check') AND email IS NOT NULL`);
+      : await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check','id_verified') AND email IS NOT NULL`);
     if (!orders.length) return summary;
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 21); // last 3 weeks
     const results = []; // [order, message]
@@ -192,6 +210,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       }
       summary.newMessages++;
       await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${m.subject}${kind ? ' [' + kind + ']' : ''}`]);
+      if (isVerified(m) || kind === 'pvc') await markVerified(o.id);
       if (!kind) continue; // saved on the order, but not sent to Telegram
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
       let text;
@@ -227,6 +246,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
 // Every 10 minutes: run if inside the working hours and 2 hours have passed since the last run.
 let lastRun = 0;
 function start() {
+  backfillStatuses().then(n => n && console.log('mailwatch: marked', n, 'order(s) ID verified')).catch(e => console.error('backfill', e.message));
   const from = Number(env('MAIL_HOUR_FROM', 11)), to = Number(env('MAIL_HOUR_TO', 2)), everyH = Number(env('MAIL_EVERY_HOURS', 2));
   // window may cross midnight (e.g. 11:00 → 02:00)
   const inWindow = h => from < to ? (h >= from && h < to) : (h >= from || h < to);
