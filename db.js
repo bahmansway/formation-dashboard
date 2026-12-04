@@ -56,6 +56,16 @@ async function init() {
       paid_on DATE,
       notes TEXT
     );
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS mailbox_password TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS pvc TEXT;
+    CREATE TABLE IF NOT EXISTS mail_seen (
+      id SERIAL PRIMARY KEY,
+      message_id TEXT NOT NULL,
+      order_id INT REFERENCES orders(id) ON DELETE CASCADE,
+      subject TEXT, links TEXT, code TEXT,
+      received_at TIMESTAMPTZ, seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (message_id, order_id)
+    );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE IF NOT EXISTS order_events (
       id SERIAL PRIMARY KEY,

@@ -5,6 +5,7 @@ const AdmZip = require('adm-zip');
 const { pool, init, getSettings, DEFAULT_SETTINGS } = require('./db');
 const V = require('./views');
 const { generateKyc } = require('./wording');
+const mail = require('./mailwatch');
 
 const app = express();
 app.set('trust proxy', true);
@@ -21,7 +22,7 @@ const SESSION = sign('admin-session');
 const ORDER_FIELDS = ['company_name', 'sic_code', 'title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality',
   'address_line1', 'address_line2', 'city', 'postcode', 'country',
   'kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start',
-  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status'];
+  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc'];
 const NUMERIC = ['price', 'cost'];
 const DATES = ['dob', 'incorporated_on', 'paid_on'];
 const STATUS_KEYS = V.STATUSES.map(s => s[0]);
@@ -89,7 +90,13 @@ async function updateOrder(id, o) {
 }
 async function getOrder(id) {
   const { rows } = await pool.query('SELECT * FROM orders WHERE id=$1', [id]);
-  return rows[0];
+  return safe(rows[0]);
+}
+function safe(o) {
+  if (!o) return o;
+  const { mailbox_password, ...rest } = o;
+  rest.has_mailbox_password = !!mailbox_password;
+  return rest;
 }
 const logEvent = (id, text) => pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [id, text]);
 
@@ -134,14 +141,25 @@ app.get('/', auth, async (req, res, next) => {
 });
 
 app.get('/orders/new', auth, async (req, res) => res.send(V.orderForm(await withDefaults({ status: 'new' }), true)));
+async function saveMailboxPassword(id, body) {
+  if (body.mailbox_password && body.mailbox_password.trim()) {
+    await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(body.mailbox_password.trim())]);
+  }
+  if (body.clear_mailbox_password) await pool.query('UPDATE orders SET mailbox_password=NULL WHERE id=$1', [id]);
+}
 app.post('/orders', auth, async (req, res, next) => {
-  try { const id = await insertOrder(await withDefaults(clean(req.body)), 'admin'); res.redirect('/orders/' + id); } catch (e) { next(e); }
+  try {
+    const id = await insertOrder(await withDefaults(clean(req.body)), 'admin');
+    await saveMailboxPassword(id, req.body);
+    res.redirect('/orders/' + id);
+  } catch (e) { next(e); }
 });
 app.get('/orders/:id', auth, async (req, res, next) => {
   try {
     const o = await getOrder(req.params.id);
     if (!o) return res.status(404).send(V.layout('Not found', '<h1>Order not found</h1>'));
     o.events = (await pool.query('SELECT * FROM order_events WHERE order_id=$1 ORDER BY at DESC', [o.id])).rows;
+    o.mails = (await pool.query('SELECT * FROM mail_seen WHERE order_id=$1 ORDER BY received_at DESC', [o.id])).rows;
     res.send(V.orderForm(o, false));
   } catch (e) { next(e); }
 });
@@ -149,7 +167,11 @@ app.get('/orders/:id/sheet', auth, async (req, res, next) => {
   try { const o = await getOrder(req.params.id); if (!o) return res.redirect('/'); res.send(V.sheet(o)); } catch (e) { next(e); }
 });
 app.post('/orders/:id', auth, async (req, res, next) => {
-  try { await updateOrder(req.params.id, clean(req.body)); res.redirect('/orders/' + req.params.id); } catch (e) { next(e); }
+  try {
+    await updateOrder(req.params.id, clean(req.body));
+    await saveMailboxPassword(req.params.id, req.body);
+    res.redirect('/orders/' + req.params.id);
+  } catch (e) { next(e); }
 });
 app.post('/orders/:id/money', auth, async (req, res, next) => {
   try {
@@ -187,7 +209,31 @@ app.get('/finance', auth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-app.get('/settings', auth, async (req, res) => res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()))));
+app.get('/settings', auth, async (req, res) => {
+  const mailStatus = {
+    host: process.env.MAIL_HOST || '', adminInbox: process.env.MAIL_USER || '',
+    telegram: !!process.env.TELEGRAM_BOT_TOKEN, telegramChat: process.env.TELEGRAM_CHAT_ID || '',
+    hours: `${process.env.MAIL_HOUR_FROM || 11}:00–${String(process.env.MAIL_HOUR_TO || 2).padStart(2, '0')}:00 Baku, every ${process.env.MAIL_EVERY_HOURS || 2} h`,
+    note: req.query.mail || '',
+  };
+  res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()), mailStatus));
+});
+app.post('/mail/check', auth, async (req, res) => {
+  const r = await mail.checkAll('manual');
+  const note = r.skipped ? 'A check is already running' : `Checked ${r.checked} mailbox(es), ${r.newMessages} new email(s)${r.errors.length ? '. Errors: ' + r.errors.join('; ') : ''}`;
+  res.redirect('/settings?mail=' + encodeURIComponent(note) + '#mail');
+});
+app.post('/mail/telegram-test', auth, async (req, res) => {
+  let note;
+  if (!process.env.TELEGRAM_CHAT_ID) {
+    const chat = await mail.telegramFindChat().catch(() => null);
+    note = chat ? `Your chat id is ${chat.id} (${chat.name}). Put it in Railway as TELEGRAM_CHAT_ID.` : 'No chat found. Open your bot in Telegram, press Start / send any message, then try again.';
+  } else {
+    const r = await mail.telegram('✅ Formation Desk is connected. Verification links will arrive here.');
+    note = r.ok ? 'Test message sent to Telegram.' : 'Telegram error: ' + r.error;
+  }
+  res.redirect('/settings?mail=' + encodeURIComponent(note) + '#mail');
+});
 app.post('/settings', auth, async (req, res, next) => {
   try {
     for (const k of Object.keys(DEFAULT_SETTINGS)) {
@@ -212,7 +258,7 @@ app.get('/extension.zip', auth, (req, res) => {
 app.get('/api/orders', apiAuth, async (req, res, next) => {
   try {
     const { rows } = await pool.query(`SELECT * FROM orders WHERE status NOT IN ('incorporated','cancelled') ORDER BY id DESC LIMIT 100`);
-    res.json(rows);
+    res.json(rows.map(safe));
   } catch (e) { next(e); }
 });
 app.get('/api/orders/:id', apiAuth, async (req, res, next) => {
@@ -236,5 +282,5 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-init().then(() => app.listen(PORT, () => console.log('Formation Desk on :' + PORT)))
+init().then(() => { mail.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });

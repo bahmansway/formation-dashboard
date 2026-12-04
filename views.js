@@ -124,6 +124,8 @@ ${kycFields(o)}
 <label>Status<select name="status">${STATUSES.map(([k, l]) => `<option value="${k}" ${o.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
 ${field('order_ref', '1st Formations order ref', o)}
 ${field('company_number', 'Company number', o)}
+${field('pvc', 'Personal Verification Code (PVC)', o, { hint: 'Filled automatically if found in email' })}
+<label><span>Client mailbox password</span><input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.has_mailbox_password ? '•••••••• saved (type to replace)' : 'only if no admin inbox'}"><small>Stored encrypted. Used only to check this client's mailbox.${o.has_mailbox_password ? ' <label class="check" style="margin:4px 0 0"><input type="checkbox" name="clear_mailbox_password"> remove</label>' : ''}</small></label>
 ${field('incorporated_on', 'Incorporated on', o, { type: 'date' })}
 ${field('price', 'Price charged to client (£)', o, { type: 'number', attrs: 'step="0.01"' })}
 ${field('cost', 'Cost (£)', o, { type: 'number', attrs: 'step="0.01"' })}
@@ -133,6 +135,7 @@ ${textarea('notes', 'Notes', o)}
 <div class="actions"><button>${isNew ? 'Create order' : 'Save'}</button><a class="btn ghost" href="/">Cancel</a></div>
 </form>
 ${isNew ? '' : `<form method="post" action="/orders/${o.id}/delete" onsubmit="return confirm('Delete this order?')" class="danger-zone"><button class="danger">Delete order</button></form>`}
+${o.mails && o.mails.length ? `<div class="card"><h2>Emails found</h2>${o.mails.map(m => `<div class="sample"><p><b>${esc(m.subject)}</b> <span class="hint">${m.received_at ? new Date(m.received_at).toISOString().slice(0, 16).replace('T', ' ') : ''}</span></p>${m.code ? `<p>PVC: <code>${esc(m.code)}</code></p>` : ''}${(m.links || '').split('\n').filter(Boolean).map(l => `<p><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l.length > 90 ? l.slice(0, 90) + '…' : l)}</a></p>`).join('')}</div>`).join('')}</div>` : ''}
 ${o.events && o.events.length ? `<div class="card"><h2>History</h2><ul class="events">${o.events.map(e => `<li><span>${new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')}</span> ${esc(e.text)}</li>`).join('')}</ul></div>` : ''}
 `, { active: isNew ? 'new' : 'orders' });
 }
@@ -170,7 +173,7 @@ ${rows.map(o => `<tr><td>${day(o.paid_on || o.created_at)}</td><td><a href="/ord
 <p class="hint">Cancelled orders are not counted. Date = “client paid on”, or the order date if empty.</p>`, { active: 'finance' });
 }
 
-function settingsPage(s, baseUrl, apiKey, saved, samples = []) {
+function settingsPage(s, baseUrl, apiKey, saved, samples = [], m = {}) {
   return layout('Settings', `<h1>Settings</h1>${saved ? '<p class="ok">Saved.</p>' : ''}
 <div class="card"><h2>Client form link</h2><p>Send this to clients. Their answers arrive here as “New” orders.</p>
 <p><code class="big">${esc(baseUrl)}/apply</code></p></div>
@@ -179,6 +182,18 @@ function settingsPage(s, baseUrl, apiKey, saved, samples = []) {
 2. Chrome → <code>chrome://extensions</code> → turn on <b>Developer mode</b> → <b>Load unpacked</b> → choose the unzipped folder.
 (Updating? Remove the old one first.)<br>
 3. On 1st Formations a “Formation Desk” panel appears: pick the order and click <b>Fill this page</b> on each page. It never types passwords or card numbers and never clicks Pay/Submit.</p></div>
+<div class="card" id="mail"><h2>Mail check → Telegram</h2>
+${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
+<p>Checks client mailboxes for 1st Formations / Companies House emails (${esc(m.hours || '')}) for orders in “Details submitted” or “Waiting ID verification”, saves links and codes on the order, and sends them to Telegram.</p>
+<table class="sheet">
+<tr><th>Mail server (MAIL_HOST)</th><td>${m.host ? esc(m.host) : '<span class="err">not set</span>'}</td></tr>
+<tr><th>Admin inbox (MAIL_USER)</th><td>${m.adminInbox ? esc(m.adminInbox) : '— (using per-order mailbox passwords)'}</td></tr>
+<tr><th>Telegram bot</th><td>${m.telegram ? 'set' : '<span class="err">TELEGRAM_BOT_TOKEN not set</span>'}${m.telegram && !m.telegramChat ? ' · chat id missing' : ''}</td></tr>
+<tr><th>Last check</th><td>${esc(s.mail_last_check || 'never')}</td></tr>
+</table>
+<div class="actions"><form method="post" action="/mail/check" style="margin:0"><button>Check mail now</button></form>
+<form method="post" action="/mail/telegram-test" style="margin:0"><button class="btn ghost" type="submit">${m.telegramChat ? 'Send Telegram test' : 'Find my Telegram chat id'}</button></form></div>
+<p class="hint">Railway variables: MAIL_HOST, MAIL_PORT (993), MAIL_USER + MAIL_PASSWORD (only for one admin inbox), TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.</p></div>
 <form method="post" action="/settings" class="card"><h2>Defaults for new orders</h2><div class="grid">
 <label>Default cost (£)<input name="default_cost" type="number" step="0.01" value="${esc(s.default_cost)}"></label>
 <label>Default price (£)<input name="default_price" type="number" step="0.01" value="${esc(s.default_price)}"></label>
