@@ -19,6 +19,7 @@
   panel.innerHTML = `<div class="fd-head"><span>Formation Desk</span><button type="button" class="fd-min" title="Minimise">–</button></div>
 <div class="fd-body"><select id="fd-order"><option value="">Loading orders…</option></select>
 <button type="button" class="fd-btn" id="fd-fill">Fill this page</button>
+<label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:0 0 6px;color:#cbd5e1"><input type="checkbox" id="fd-auto" style="width:auto;margin:0"> Auto-fill each page (this order)</label>
 <button type="button" class="fd-btn alt" id="fd-ref" style="display:none">Save order ref → “Waiting ID”</button>
 <div class="fd-msg" id="fd-msg"></div></div>`;
   document.body.appendChild(panel);
@@ -290,7 +291,13 @@
     log.push('→ Check everything, then click Submit yourself.');
   }
 
+  let running = false;
   async function fillPage() {
+    if (running) return;
+    running = true;
+    try { await fillPageInner(); } finally { running = false; }
+  }
+  async function fillPageInner() {
     const id = $('fd-order').value;
     if (!id) return msg('Choose the order first.');
     msg('Filling…');
@@ -311,4 +318,72 @@
     msg(log.length ? '• ' + log.join('\n• ') : 'Nothing to fill on this page.');
   }
   $('fd-fill').onclick = fillPage;
+
+  // ---------- automatic mode (started by "Pay at 1st Formations" in the dashboard) ----------
+  const autoKey = 'fdAuto';
+  const getAuto = () => chrome.storage.local.get([autoKey, 'fdOrder', 'fdNeedBasket']);
+  const setAuto = v => chrome.storage.local.set({ [autoKey]: v });
+  $('fd-auto').onchange = e => setAuto(e.target.checked);
+  const loggedIn = () => !!document.querySelector('a[href*="/logout"]');
+
+  async function selectOrder(id) {
+    for (let i = 0; i < 20 && !$('fd-order').querySelector(`option[value="${id}"]`); i++) await sleep(300);
+    if ($('fd-order').querySelector(`option[value="${id}"]`)) { $('fd-order').value = String(id); return true; }
+    return false;
+  }
+  // Which part of the page is showing (appointments tabs change without a page load)
+  function pageSignature() {
+    const keys = ['ef-company-name', 'efForwardingAddressChooseButton', 'officer-topdog', 'officer-firstname', 'officer-submit-addressing-tab',
+      'ef-psc-question-1', 'officer-holdings-qty', 'kyc_order_other_reason', 'user-firstname'];
+    return location.pathname + '|' + step() + '|' + keys.filter(k => visible(document.getElementById(k) || document.querySelector(`[name="${k}"]`))).join(',');
+  }
+
+  (async () => {
+    const params = new URLSearchParams(location.search);
+    const fromDashboard = params.get('fd_order');
+    if (fromDashboard) await chrome.storage.local.set({ fdOrder: fromDashboard, [autoKey]: true });
+    let st = await getAuto();
+    $('fd-auto').checked = !!st[autoKey];
+    if (!st[autoKey] || !st.fdOrder) return;
+    await selectOrder(st.fdOrder);
+    const p = location.pathname;
+
+    // 1) Basket: make sure we are logged out (previous client), remove the £4.99 review, go to checkout
+    if (p.startsWith('/buy/')) {
+      if (loggedIn()) { await chrome.storage.local.set({ fdNeedBasket: true }); location.href = '/logout/'; return; }
+      msg('Auto: preparing basket…');
+      await sleep(1200);
+      const psr = [...document.querySelectorAll('button')].filter(visible).find(b => norm(b.innerText) === 'x' && /pre-submission review/i.test((b.closest('li,tr,div') || {}).innerText || '') && (b.closest('li,tr,div').innerText || '').length < 300);
+      if (psr) { psr.click(); await sleep(2000); }
+      const co = [...document.querySelectorAll('button, a')].filter(visible).find(b => norm(b.innerText) === 'checkout');
+      if (co) { msg('Auto: going to checkout…'); co.click(); }
+      return;
+    }
+    if (st.fdNeedBasket && !loggedIn()) {
+      await chrome.storage.local.set({ fdNeedBasket: false });
+      location.href = '/buy/privacy-package/';
+      return;
+    }
+    // 2) Confirmation page: save the order reference and stop auto mode
+    if (p.startsWith('/confirmation')) {
+      await sleep(800);
+      $('fd-ref').click();
+      await setAuto(false);
+      $('fd-auto').checked = false;
+      return;
+    }
+    // 3) Checkout, formation pages and KYC: fill whenever a new page or tab appears
+    if (!/^\/(payment-gateway|formation-page|cart)/.test(p)) return;
+    let last = '';
+    setInterval(async () => {
+      const cur = await getAuto();
+      if (!cur[autoKey] || running) return;
+      const sig = pageSignature();
+      if (sig === last || sig.endsWith('|')) return;
+      last = sig;
+      await sleep(700);
+      await fillPage();
+      if (p.startsWith('/payment-gateway')) msg($('fd-msg').textContent + '\n\nAuto: now type the password and card, tick Terms, Pay Now.');
+    }, 1500);
+  })();
 })();

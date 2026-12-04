@@ -114,7 +114,7 @@ ${select('kyc_trading_start', 'When start trading', TRADING, o)}
 function orderForm(o, isNew) {
   return layout(isNew ? 'New order' : o.company_name, `
 <div class="row-between"><h1>${isNew ? 'New order' : esc(o.company_name)} ${isNew ? '' : badge(o.status)}</h1>
-${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method="post" action="/orders/${o.id}/create-mailbox" style="margin:0"><button type="submit">Create mailbox</button></form>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
+${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method="post" action="/orders/${o.id}/create-mailbox" style="margin:0"><button type="submit">Create mailbox</button></form>` : ''}${o.email && (o.status === 'new' || o.status === 'paid') ? `<a class="btn" target="_blank" rel="noopener" href="https://www.1stformations.co.uk/buy/privacy-package/?fd_order=${o.id}">Pay at 1st Formations →</a>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
@@ -128,7 +128,7 @@ ${field('order_ref', '1st Formations order ref', o)}
 ${field('company_number', 'Company number', o)}
 ${field('pvc', 'Personal Verification Code (PVC)', o, { hint: 'Filled automatically if found in email' })}
 <label><span>Client mailbox password</span><input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.has_mailbox_password ? '•••••••• saved (type to replace)' : 'empty = standard pattern'}">
-<small>Empty = standard pattern from Settings (e.g. Ruslan2026.). Stored encrypted; used only to read this client's mailbox.${o.id ? ` <a href="#" onclick="fetch('/orders/${o.id}/mailbox-password').then(r=>r.json()).then(j=>{navigator.clipboard.writeText(j.password||'');this.textContent='Copied ✓ — paste it in adm.tools'});return false">Copy password for adm.tools</a>` : ''}${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
+<small>Empty = standard pattern from Settings (first name as typed + 2026.). Stored encrypted; used only to read this client's mailbox.${o.id ? ` <a href="#" onclick="fetch('/orders/${o.id}/mailbox-password').then(r=>r.json()).then(j=>{navigator.clipboard.writeText(j.password||'');this.textContent='Copied ✓ — paste it in adm.tools'});return false">Copy password for adm.tools</a>` : ''}${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
 ${field('incorporated_on', 'Incorporated on', o, { type: 'date' })}
 ${field('price', 'Price charged to client (£)', o, { type: 'number', attrs: 'step="0.01"' })}
 ${field('cost', 'Cost (£)', o, { type: 'number', attrs: 'step="0.01"' })}
@@ -206,7 +206,7 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 <label>Default SIC code<input name="default_sic" value="${esc(s.default_sic)}"></label>
 <label>SIC label<input name="default_sic_label" value="${esc(s.default_sic_label)}"></label>
 <label>KYC trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
-<label>Mailbox password pattern<input name="mailbox_password_pattern" value="${esc(s.mailbox_password_pattern)}"><small>{First} = first name with capital letter</small></label>
+<label>Mailbox password pattern<input name="mailbox_password_pattern" value="${esc(s.mailbox_password_pattern)}"><small>{First} = first name exactly as typed on the order</small></label>
 <label>Client mail domains<input name="client_mail_domains" value="${esc(s.client_mail_domains)}" placeholder="empty = all domains"><small>Comma separated, e.g. brevian.uk, kinetra.online. New mailboxes go to a random one.</small></label>
 <label>KYC trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
 </div><div class="actions"><button>Save settings</button></div></form>

@@ -35,7 +35,7 @@ function decrypt(blob) {
 function patternPassword(o, pattern) {
   if (!pattern || !o.first_name) return null;
   const first = String(o.first_name).trim().split(/\s+/)[0];
-  const First = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  const First = first; // exactly as typed in the dashboard (e.g. "Tarana" → Tarana2026.)
   return pattern.replace('{First}', First).replace('{first}', first.toLowerCase());
 }
 
