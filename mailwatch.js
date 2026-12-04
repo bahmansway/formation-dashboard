@@ -129,7 +129,10 @@ function classify(m) {
   }
   if (onfido) { m.onfido = onfido; return 'onfido'; }
   if (m.code && /companieshouse|gov\.uk/i.test(from + ' ' + text)) return 'pvc';
-  if (/1stformations/i.test(from) && /incorporat|has been registered|is now registered|registration (is )?complete|order (is )?complete|fulfil|congratulations/i.test(subj + ' ' + text.slice(0, 600))) {
+  // Incorporation: only clear signals (an "Order Ref ... Confirmed" receipt is NOT incorporation)
+  const incSubj = /incorporated|incorporation (is )?complete|certificate of incorporation|is now registered|has been registered|company (is )?formed/i.test(subj);
+  const incText = /(has been|was|successfully) incorporated|certificate of incorporation is attached|your company is now registered|company registration number/i.test(text.slice(0, 1500));
+  if (/1stformations|companieshouse/i.test(from) && !/order ref[^\n]*confirmed|welcome to|id verification/i.test(subj) && (incSubj || incText)) {
     const num = (text.match(/(?:company|registration) (?:registration )?(?:number|no\.?)[\s\S]{0,25}?\b((?:[A-Z]{2})?\d{6,8})\b/i) || [])[1];
     m.companyNumber = num ? (num.length < 8 && /^\d+$/.test(num) ? num.padStart(8, '0') : num) : null;
     return 'incorporated';
