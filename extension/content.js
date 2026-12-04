@@ -84,6 +84,24 @@
     el.dispatchEvent(new Event('blur', { bubbles: true }));
     log.push(label);
   }
+  // Type like a person: the formation pages save text fields on keyup events.
+  async function typeInto(sel, value, log, label) {
+    if (value === null || value === undefined || value === '') return;
+    const el = q(sel);
+    if (!el || el.disabled || isUnsafe(el)) return;
+    if (norm(el.value) === norm(value)) { el.classList.add('fd-filled'); return; }
+    el.focus();
+    setValue(el, '');
+    for (const ch of String(value)) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keypress', { key: ch, bubbles: true }));
+      setValue(el, el.value + ch);
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true }));
+      await sleep(15);
+    }
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
+    log.push(label);
+  }
   function click(sel, log, label) {
     const el = q(sel);
     if (!el) return false;
@@ -155,6 +173,7 @@
   }
 
   async function fillAddressStep(o, log) {
+    if (click('#efForwardingAddressChooseButton')) await sleep(800);
     if (!(await usePreviousAddress(log, 'Selected the checkout address'))) log.push('Address already selected.');
     log.push('→ Check it, then click Save & continue.');
   }
@@ -170,27 +189,34 @@
       log.push('→ Click Next.');
       return;
     }
-    // Details tab
+    // Details tab — choose the address FIRST (it re-renders the form), then type the text fields.
     if (q('#officer-firstname')) {
-      put('#officer-title', o.title, log, 'Title');
-      put('#officer-firstname', o.first_name, log, 'First name');
-      put('#officer-lastname', o.last_name, log, 'Last name');
+      if (click('#officer-residential-choose-address')) {
+        await sleep(800);
+        await usePreviousAddress(log, 'Residential address = checkout address');
+        await sleep(800);
+      }
+      await typeInto('#officer-title', o.title, log, 'Title');
+      await typeInto('#officer-firstname', o.first_name, log, 'First name');
+      await typeInto('#officer-lastname', o.last_name, log, 'Last name');
       if (o.dob) {
         const [y, m, d] = String(o.dob).slice(0, 10).split('-');
         put('#dob-day', d, log, 'Birth day'); put('#dob-month', m, log, 'Birth month'); put('#dob-year', y, log, 'Birth year');
       }
-      put('#officer-email', o.email, log, 'Email');
+      await typeInto('#officer-email', o.email, log, 'Email');
       const nat = q('#officer-nationality');
       if (nat && o.nationality && norm(nat.value) !== norm(o.nationality)) {
         await autocomplete(nat, o.nationality, '.ui-autocomplete li, .ui-menu-item');
         log.push('Nationality');
       }
-      if (click('#officer-residential-choose-address')) {
-        await sleep(700);
-        await usePreviousAddress(log, 'Residential address = checkout address');
-      }
       log.push('→ Tick “authentication consent” yourself, then Next.');
       return;
+    }
+    // Position tab is reached via "Add Officer" on the appointments list
+    if (!q('#officer-topdog') && qa('button').some(b => norm(b.innerText) === 'add officer') && !qa('.ef-remove-holding, button').some(b => norm(b.innerText) === 'remove')) {
+      qa('button').find(b => norm(b.innerText) === 'add officer').click();
+      await sleep(1500);
+      return fillAppointments(o, log);
     }
     // Addressing tab (London service address)
     if (q('#officer-submit-addressing-tab')) {
@@ -218,6 +244,27 @@
       return;
     }
     log.push('Nothing to fill. Click Save & continue.');
+  }
+
+  async function fillParticulars(o, log) {
+    await typeInto('#ef-company-name', o.company_name, log, 'Company name');
+    click('#ef-namecheck-button', log, 'Checked name availability');
+    const sic = String(o.sic_code || '47910').trim();
+    const chosen = norm((document.querySelector('.ef-sic-codes-selected') || {}).innerText);
+    if (!chosen.includes(sic)) {
+      // SIC 47xxx/46xxx/45xxx are in category G (wholesale and retail trade); otherwise search "All"
+      const cat = /^4[5-7]/.test(sic) ? 'G' : 'all-categories';
+      put('#ef-js-sic-codes__categories__options', cat, log, 'SIC category');
+      for (let i = 0; i < 15; i++) {
+        await sleep(300);
+        const row = [...document.querySelectorAll('a.ef-js-sic-code-row')].find(a => a.textContent.includes(sic));
+        if (row) { row.click(); log.push('SIC ' + sic); break; }
+      }
+    }
+    await sleep(1500);
+    const avail = /is available for registration/i.test(document.body.innerText);
+    log.push(avail ? 'Name is available ✓' : '⚠ Check the name availability message');
+    log.push('→ Click Save & continue.');
   }
 
   async function fillKyc(o, log) {
@@ -257,10 +304,7 @@
         const s = step();
         if (s === 'registered-address' || s === 'trading-address') await fillAddressStep(o, log);
         else if (s === 'appointments') await fillAppointments(o, log);
-        else if (q('input[name*=company-name], #company-name, input[name*=companyName], input[name*=company_name]')) {
-          put('input[name*=company-name], #company-name, input[name*=companyName], input[name*=company_name]', o.company_name, log, 'Company name');
-          log.push('→ Check the SIC code, then Save & continue.');
-        } else log.push('Nothing to fill here. Click Save & continue.');
+        else if (q('#ef-company-name')) await fillParticulars(o, log); else log.push('Nothing to fill here. Click Save & continue.');
       } else if (p.startsWith('/cart')) await fillKyc(o, log);
       else log.push('Nothing to fill on this page.');
     } catch (e) { log.push('Error: ' + e.message); }
