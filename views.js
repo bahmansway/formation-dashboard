@@ -1,4 +1,5 @@
 // Server-rendered HTML views (no framework).
+const LISTS = require('./lists');
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = v => (v === null || v === undefined || v === '') ? '—' : '£' + Number(v).toFixed(2);
 const day = d => d ? new Date(d).toISOString().slice(0, 10) : '';
@@ -55,6 +56,17 @@ function field(name, label, o, { type = 'text', required = false, hint = '', att
 function select(name, label, options, o, required = false) {
   return `<label><span>${label}${required ? ' *' : ''}</span><select name="${name}" ${required ? 'required' : ''}><option value="">—</option>${options.map(x => `<option ${o[name] === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>`;
 }
+
+function listSelect(name, label, all, top, o, required = false, placeholder = '—') {
+  const cur = o[name] || '';
+  const sel = x => cur && x.toLowerCase() === String(cur).toLowerCase() ? 'selected' : '';
+  const known = all.some(x => x.toLowerCase() === String(cur).toLowerCase());
+  return `<label><span>${label}${required ? ' *' : ''}</span><select name="${name}" ${required ? 'required' : ''}>
+<option value="">${placeholder}</option>${cur && !known ? `<option selected>${esc(cur)}</option>` : ''}
+<optgroup label="Most used">${top.map(x => `<option ${sel(x)}>${esc(x)}</option>`).join('')}</optgroup>
+<optgroup label="All">${all.map(x => `<option ${top.includes(x) ? '' : sel(x)}>${esc(x)}</option>`).join('')}</optgroup></select></label>`;
+}
+
 function textarea(name, label, o, { min = 0, hint = '' } = {}) {
   return `<label><span>${label}</span><textarea name="${name}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(o[name])}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
@@ -70,7 +82,7 @@ ${select('title', L('Title', 'Müraciət'), TITLES, o, true)}
 ${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
 ${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
 ${field('dob', L('Date of birth', 'Doğum tarixi'), o, { type: 'date', required: true })}
-${field('nationality', L('Nationality', 'Vətəndaşlıq'), o, { required: true, attrs: 'placeholder="Azerbaijani"' })}
+${listSelect('nationality', L('Nationality', 'Vətəndaşlıq'), LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
 ${field('email', L('Personal email (unique)', 'Şəxsi e-poçt'), o, { type: 'email', required: true })}
 ${field('phone', L('Phone', 'Telefon'), o, { required: true })}
 </div>
@@ -81,7 +93,7 @@ ${field('address_line1', L('House / flat number', 'Ev / mənzil nömrəsi'), o, 
 ${field('address_line2', L('Street', 'Küçə'), o, { required: true, attrs: 'placeholder="Lobzowska"' })}
 ${field('city', L('City', 'Şəhər'), o, { required: true })}
 ${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
-${field('country', L('Country', 'Ölkə'), o, { required: true })}
+${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, true)}
 </div>`;
 }
 
