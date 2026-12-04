@@ -118,6 +118,11 @@ function classify(m) {
   const from = String(m.from || ''), subj = String(m.subject || ''), text = String(m.text || '');
   const body = subj + ' ' + text.slice(0, 1500);
   const onfido = (m.links || []).find(u => /onfido/i.test(u));
+  // 0. 1st Formations order-tracker one-time login code
+  if (/1stformations/i.test(from) && /one[- ]time (password|code)|verification code|login code|OTP/i.test(body)) {
+    const otp = (text.match(/\b(\d{6})\b/) || [])[1];
+    if (otp) { m.otp = otp; return 'otp'; }
+  }
   // 1. Companies House personal code
   if (m.code) return 'pvc';
   // 2. Document / identity rejected → client must redo
@@ -190,7 +195,9 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       if (!kind) continue; // saved on the order, but not sent to Telegram
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
       let text;
-      if (kind === 'rejected') {
+      if (kind === 'otp') {
+        text = `🔐 Login code: ${m.otp}\n${o.company_name} · ${o.email}\n(1st Formations order tracker, valid a few minutes)`;
+      } else if (kind === 'rejected') {
         text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.`;
       } else if (kind === 'onfido') {
         text = `🪪 ID verification link\n${head}\nSubject: ${m.subject}\n\n${m.onfido}\n\nForward this link to the client.`;
