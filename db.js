@@ -58,11 +58,12 @@ async function init() {
     );
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS mailbox_password TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS pvc TEXT;
+    ALTER TABLE IF EXISTS mail_seen ADD COLUMN IF NOT EXISTS snippet TEXT;
     CREATE TABLE IF NOT EXISTS mail_seen (
       id SERIAL PRIMARY KEY,
       message_id TEXT NOT NULL,
       order_id INT REFERENCES orders(id) ON DELETE CASCADE,
-      subject TEXT, links TEXT, code TEXT,
+      subject TEXT, links TEXT, code TEXT, snippet TEXT,
       received_at TIMESTAMPTZ, seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       UNIQUE (message_id, order_id)
     );

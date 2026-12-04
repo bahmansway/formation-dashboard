@@ -180,4 +180,37 @@ function start() {
   }, 10 * 60 * 1000);
 }
 
-module.exports = { start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode };
+
+// ---------- adm.tools mail webhook (instant, no mailbox password needed) ----------
+// Payload: { mailbox, uid, event, from, to, subject, snippet, message_id, ... }
+async function handleWebhook(data) {
+  if (!data || (data.event && data.event !== 'new')) return { ignored: 'event' };
+  const from = String(data.from || '');
+  if (!SENDERS.test(from)) return { ignored: 'sender' };
+  const mailbox = String(data.mailbox || data.to || '').toLowerCase().trim();
+  const { rows } = await pool.query('SELECT * FROM orders WHERE lower(email)=$1 ORDER BY id DESC LIMIT 1', [mailbox]);
+  const o = rows[0];
+  if (!o) return { ignored: 'no order for ' + mailbox };
+  const snippet = String(data.snippet || '');
+  const fake = { text: snippet, html: '' };
+  const links = extractLinks(fake);
+  const code = extractCode(fake);
+  const ins = await pool.query(
+    `INSERT INTO mail_seen (message_id, order_id, subject, links, code, snippet, received_at) VALUES ($1,$2,$3,$4,$5,$6,now())
+     ON CONFLICT (message_id, order_id) DO NOTHING RETURNING id`,
+    [data.message_id || `${mailbox}:${data.uid}`, o.id, data.subject || '', links.join('\n'), code, snippet.slice(0, 1000)]);
+  if (!ins.rows.length) return { duplicate: true };
+  await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${data.subject || ''}`]);
+  if (code) await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1 AND pvc IS NULL', [o.id, code]);
+  const lines = [`📩 ${o.company_name}`, `${o.first_name} ${o.last_name} · ${o.email}`, `From: ${from}`, `Subject: ${data.subject || ''}`];
+  if (code) lines.push(`Personal code (PVC): ${code}`);
+  if (snippet) lines.push('', snippet.slice(0, 500));
+  if (links.length) lines.push('', ...links.slice(0, 3));
+  else lines.push('', 'Open the mailbox (WebMail) to click the link.');
+  await telegram(lines.join('\n'));
+  // If we can log in to this mailbox, fetch the full email for the real links shortly after.
+  if (o.mailbox_password) setTimeout(() => checkAll('webhook').catch(() => {}), 30000);
+  return { ok: true, order: o.id };
+}
+
+module.exports = { start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };

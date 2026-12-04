@@ -141,7 +141,18 @@ app.get('/', auth, async (req, res, next) => {
 });
 
 app.get('/orders/new', auth, async (req, res) => res.send(V.orderForm(await withDefaults({ status: 'new' }), true)));
+function newMailboxPassword() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ', a = 'abcdefghijkmnopqrstuvwxyz', d = '23456789', sym = '!@#%';
+  const pick = set => set[crypto.randomInt(set.length)];
+  const chars = [pick(A), pick(A), pick(a), pick(a), pick(a), pick(a), pick(d), pick(d), pick(d), pick(sym), pick(a), pick(A)];
+  for (let i = chars.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [chars[i], chars[j]] = [chars[j], chars[i]]; }
+  return chars.join('');
+}
 async function saveMailboxPassword(id, body) {
+  if (body.generate_mailbox_password) {
+    await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(newMailboxPassword())]);
+    return;
+  }
   if (body.mailbox_password && body.mailbox_password.trim()) {
     await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(body.mailbox_password.trim())]);
   }
@@ -150,7 +161,7 @@ async function saveMailboxPassword(id, body) {
 app.post('/orders', auth, async (req, res, next) => {
   try {
     const id = await insertOrder(await withDefaults(clean(req.body)), 'admin');
-    await saveMailboxPassword(id, req.body);
+    await saveMailboxPassword(id, { ...req.body, generate_mailbox_password: !(req.body.mailbox_password || '').trim() });
     res.redirect('/orders/' + id);
   } catch (e) { next(e); }
 });
@@ -178,6 +189,12 @@ app.post('/orders/:id/money', auth, async (req, res, next) => {
     const o = clean({ price: req.body.price ?? '', cost: req.body.cost ?? '' });
     await updateOrder(req.params.id, o);
     res.redirect('/finance');
+  } catch (e) { next(e); }
+});
+app.get('/orders/:id/mailbox-password', auth, async (req, res, next) => {
+  try {
+    const { rows } = await pool.query('SELECT mailbox_password FROM orders WHERE id=$1', [req.params.id]);
+    res.json({ password: rows[0] ? mail.decrypt(rows[0].mailbox_password) : null });
   } catch (e) { next(e); }
 });
 app.post('/orders/:id/rewording', auth, async (req, res, next) => {
@@ -275,6 +292,20 @@ app.post('/api/orders/:id', apiAuth, async (req, res, next) => {
 });
 
 app.get('/health', (req, res) => res.send('ok'));
+
+// adm.tools asks for this file to confirm we own the webhook URL (content = hosting account ID)
+app.get('/webhook-confirm.txt', (req, res) => res.type('text/plain').send(process.env.ADM_ACCOUNT_ID || ''));
+
+// adm.tools mail webhook → Telegram
+app.post('/hooks/mail', async (req, res) => {
+  // One webhook per mail domain → several tokens, comma separated
+  const tokens = (process.env.MAIL_WEBHOOK_TOKEN || '').split(',').map(t => t.trim()).filter(Boolean);
+  const got = req.get('x-webhook-token') || '';
+  const ok = tokens.some(t => t.length === got.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(t)));
+  if (!ok) return res.status(401).json({ ok: false, error: 'bad token' });
+  try { res.json(await mail.handleWebhook(req.body)); }
+  catch (e) { console.error('webhook', e); res.status(500).json({ ok: false }); }
+});
 
 app.use((err, req, res, next) => {
   console.error(err);
