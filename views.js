@@ -125,8 +125,8 @@ ${kycFields(o)}
 ${field('order_ref', '1st Formations order ref', o)}
 ${field('company_number', 'Company number', o)}
 ${field('pvc', 'Personal Verification Code (PVC)', o, { hint: 'Filled automatically if found in email' })}
-<label><span>Client mailbox password</span><input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.has_mailbox_password ? '•••••••• saved (type to replace)' : (o.id ? 'type to set' : 'leave empty → generated')}">
-<small>Stored encrypted; used only to read this client's mailbox.${o.has_mailbox_password && o.id ? ` <a href="#" onclick="fetch('/orders/${o.id}/mailbox-password').then(r=>r.json()).then(j=>{navigator.clipboard.writeText(j.password||'');this.textContent='Copied ✓ — paste it in adm.tools'});return false">Copy password for adm.tools</a>` : ''}${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
+<label><span>Client mailbox password</span><input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.has_mailbox_password ? '•••••••• saved (type to replace)' : 'empty = standard pattern'}">
+<small>Empty = standard pattern from Settings (e.g. Ruslan2026.). Stored encrypted; used only to read this client's mailbox.${o.id ? ` <a href="#" onclick="fetch('/orders/${o.id}/mailbox-password').then(r=>r.json()).then(j=>{navigator.clipboard.writeText(j.password||'');this.textContent='Copied ✓ — paste it in adm.tools'});return false">Copy password for adm.tools</a>` : ''}${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
 ${field('incorporated_on', 'Incorporated on', o, { type: 'date' })}
 ${field('price', 'Price charged to client (£)', o, { type: 'number', attrs: 'step="0.01"' })}
 ${field('cost', 'Cost (£)', o, { type: 'number', attrs: 'step="0.01"' })}
@@ -202,6 +202,7 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 <label>Default SIC code<input name="default_sic" value="${esc(s.default_sic)}"></label>
 <label>SIC label<input name="default_sic_label" value="${esc(s.default_sic_label)}"></label>
 <label>KYC trading countries<input name="kyc_countries" value="${esc(s.kyc_countries)}"></label>
+<label>Mailbox password pattern<input name="mailbox_password_pattern" value="${esc(s.mailbox_password_pattern)}"><small>{First} = first name with capital letter</small></label>
 <label>KYC trading start<select name="kyc_trading_start">${TRADING.map(x => `<option ${s.kyc_trading_start === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
 </div><div class="actions"><button>Save settings</button></div></form>
 <div class="card"><h2>KYC wording (new for every order)</h2>

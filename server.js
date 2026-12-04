@@ -161,7 +161,7 @@ async function saveMailboxPassword(id, body) {
 app.post('/orders', auth, async (req, res, next) => {
   try {
     const id = await insertOrder(await withDefaults(clean(req.body)), 'admin');
-    await saveMailboxPassword(id, { ...req.body, generate_mailbox_password: !(req.body.mailbox_password || '').trim() });
+    await saveMailboxPassword(id, req.body);
     res.redirect('/orders/' + id);
   } catch (e) { next(e); }
 });
@@ -193,8 +193,9 @@ app.post('/orders/:id/money', auth, async (req, res, next) => {
 });
 app.get('/orders/:id/mailbox-password', auth, async (req, res, next) => {
   try {
-    const { rows } = await pool.query('SELECT mailbox_password FROM orders WHERE id=$1', [req.params.id]);
-    res.json({ password: rows[0] ? mail.decrypt(rows[0].mailbox_password) : null });
+    const { rows } = await pool.query('SELECT mailbox_password, first_name FROM orders WHERE id=$1', [req.params.id]);
+    const o = rows[0];
+    res.json({ password: o ? (mail.decrypt(o.mailbox_password) || mail.patternPassword(o, (await getSettings()).mailbox_password_pattern)) : null });
   } catch (e) { next(e); }
 });
 app.post('/orders/:id/rewording', auth, async (req, res, next) => {

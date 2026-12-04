@@ -32,6 +32,13 @@ function decrypt(blob) {
   } catch (e) { return null; }
 }
 
+function patternPassword(o, pattern) {
+  if (!pattern || !o.first_name) return null;
+  const first = String(o.first_name).trim().split(/\s+/)[0];
+  const First = first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+  return pattern.replace('{First}', First).replace('{first}', first.toLowerCase());
+}
+
 // ---------- telegram ----------
 async function telegram(text) {
   const token = env('TELEGRAM_BOT_TOKEN'), chat = env('TELEGRAM_CHAT_ID');
@@ -129,9 +136,11 @@ async function checkAll(reason = 'schedule') {
         summary.checked++;
       } catch (e) { summary.errors.push('admin inbox: ' + e.message); }
     }
-    // Per-order mailbox mode
+    // Per-order mailbox mode: stored password, otherwise the standard pattern (e.g. "{First}2026." → "Ruslan2026.")
+    const { getSettings } = require('./db');
+    const st = await getSettings();
     for (const o of orders) {
-      const pass = decrypt(o.mailbox_password);
+      const pass = decrypt(o.mailbox_password) || patternPassword(o, st.mailbox_password_pattern);
       if (!pass) continue;
       try {
         const msgs = await scanMailbox({ user: o.email, pass }, since, null);
@@ -213,4 +222,4 @@ async function handleWebhook(data) {
   return { ok: true, order: o.id };
 }
 
-module.exports = { start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+module.exports = { patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
