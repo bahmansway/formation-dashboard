@@ -146,6 +146,13 @@ async function diagnose() {
     try { const h = (await listWebhooks(d.id)).find(w => w.url.includes(HOOK_PATH)); hook = h ? `yes (${h.boxIds.length} boxes)` : 'no'; } catch (e) { hook = 'err'; }
     rows.push(`${d.domain}: ${boxes} mailboxes, webhook ${hook}`);
   }
+  // field names of one webhook item (no values) to adapt parsing
+  try {
+    const d = domains.find(x => x.domain === 'brevian.uk') || domains[0];
+    const raw = findList(await api('mail/webhook/list', { mail_id: d.id }))[0] || {};
+    const shape = Object.entries(raw).map(([k, v]) => k + ':' + (Array.isArray(v) ? 'array[' + v.length + ']' + (v[0] && typeof v[0] === 'object' ? '{' + Object.keys(v[0]).join('/') + '}' : '') : typeof v)).join(', ');
+    rows.push('webhook fields → ' + shape);
+  } catch (e) { rows.push('webhook fields: ' + e.message); }
   return rows;
 }
 
