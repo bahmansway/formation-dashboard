@@ -74,6 +74,7 @@ async function listWebhooks(mailId) {
     id: Number(pick(w, ['id', 'webhook_id'])),
     url: String(pick(w, ['url']) || ''),
     token: pick(w, ['token', 'secret', 'secret_token']),
+    events: String(pick(w, ['events']) || 'new').split(/[,\s]+/).filter(Boolean),
     boxIds: (pick(w, ['mail_box_ids', 'boxes', 'mailboxes', 'mail_boxes']) || []).map(x => Number(typeof x === 'object' ? pick(x, ['id', 'box_id']) : x)).filter(Boolean),
   }));
 }
@@ -88,16 +89,14 @@ async function rememberTokens(tokens) {
 
 // Make sure the domain's Formation Desk webhook includes boxId.
 async function ensureWebhook(mailId, boxId, baseUrl) {
+  // The list API does not return which mailboxes a webhook covers, so we always send ALL mailboxes of the domain.
   const url = baseUrl.replace(/\/$/, '') + HOOK_PATH;
-  const hooks = await listWebhooks(mailId);
-  const ours = hooks.find(h => h.url.includes(HOOK_PATH));
+  const ids = [...new Set([...(await listBoxes(mailId)).map(b => b.id), boxId])];
+  const ours = (await listWebhooks(mailId)).find(h => h.url.includes(HOOK_PATH));
   if (ours) {
-    const ids = [...new Set([...(ours.boxIds || []), boxId])];
-    if (!(ours.boxIds || []).includes(boxId)) {
-      await api('mail/webhook/edit/send', { webhook_id: ours.id, name: 'Formation Desk', mail_box_ids: ids, url, events: ['new'], ssl_verification: 1 });
-    }
+    await api('mail/webhook/edit/send', { webhook_id: ours.id, name: 'Formation Desk', mail_box_ids: ids, url, events: ours.events.length ? ours.events : ['new'], ssl_verification: 1 });
   } else {
-    await api('mail/webhook/create/send', { mail_id: mailId, name: 'Formation Desk', mail_box_ids: [boxId], url, events: ['new'], ssl_verification: 1 });
+    await api('mail/webhook/create/send', { mail_id: mailId, name: 'Formation Desk', mail_box_ids: ids, url, events: ['new'], ssl_verification: 1 });
   }
   const after = await listWebhooks(mailId);
   await rememberTokens(after.filter(h => h.url.includes(HOOK_PATH)).map(h => h.token));
@@ -143,7 +142,7 @@ async function diagnose() {
   for (const d of domains) {
     let boxes = '?', hook = '?';
     try { boxes = (await listBoxes(d.id)).length; } catch (e) { boxes = 'err'; }
-    try { const h = (await listWebhooks(d.id)).find(w => w.url.includes(HOOK_PATH)); hook = h ? `yes (${h.boxIds.length} boxes)` : 'no'; } catch (e) { hook = 'err'; }
+    try { const h = (await listWebhooks(d.id)).find(w => w.url.includes(HOOK_PATH)); hook = h ? `yes (events: ${h.events.join('/')}, token ${h.token ? 'known' : 'missing'})` : 'no'; } catch (e) { hook = 'err'; }
     rows.push(`${d.domain}: ${boxes} mailboxes, webhook ${hook}`);
   }
   // field names of one webhook item (no values) to adapt parsing
@@ -166,9 +165,8 @@ async function syncAllWebhooks(baseUrl) {
     const ours = (await listWebhooks(d.id)).find(h => h.url.includes(HOOK_PATH));
     const ids = boxes.map(b => b.id);
     if (ours) {
-      const missing = ids.filter(i => !ours.boxIds.includes(i));
-      if (missing.length) await api('mail/webhook/edit/send', { webhook_id: ours.id, name: 'Formation Desk', mail_box_ids: [...new Set([...ours.boxIds, ...ids])], url, events: ['new'], ssl_verification: 1 });
-      res.push(`${d.domain}: ${missing.length ? 'added ' + missing.length : 'up to date'}`);
+      await api('mail/webhook/edit/send', { webhook_id: ours.id, name: 'Formation Desk', mail_box_ids: ids, url, events: ours.events.length ? ours.events : ['new'], ssl_verification: 1 });
+      res.push(`${d.domain}: ${ids.length} mailboxes`);
     } else {
       await api('mail/webhook/create/send', { mail_id: d.id, name: 'Formation Desk', mail_box_ids: ids, url, events: ['new'], ssl_verification: 1 });
       res.push(`${d.domain}: webhook created (${ids.length} mailboxes)`);
