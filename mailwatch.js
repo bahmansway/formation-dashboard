@@ -75,13 +75,9 @@ function extractLinks(mail) {
 // Companies House personal code: 11 characters, letters and digits (shown in the email body)
 function extractCode(mail) {
   const t = (mail.text || '').replace(/\s+/g, ' ');
-  const m = t.match(/personal (?:verification )?code(?:\s+is)?\s*[:\-]?\s*([A-Z0-9]{11})\b/i);
-  if (m) return m[1].toUpperCase();
-  // fallback: an 11-character token with both letters and digits in a "personal code" email
-  if (/personal (?:verification )?code/i.test(t)) {
-    const tok = (t.match(/\b[A-Z0-9]{11}\b/g) || []).find(x => /[A-Z]/.test(x) && /\d/.test(x));
-    if (tok) return tok.toUpperCase();
-  }
+  // Companies House format: "Your Companies House personal code: CYD-S3RN-2223"
+  const m = t.match(/personal (?:verification )?code\s*(?:is)?\s*[:\-]?\s*([A-Z0-9]{3}-?[A-Z0-9]{4}-?[A-Z0-9]{4})\b/i);
+  if (m && /\d/.test(m[1]) && /[A-Z]/i.test(m[1])) return m[1].toUpperCase();
   return null;
 }
 
@@ -117,22 +113,24 @@ async function scanMailbox({ user, pass }, sinceDate, filterTo) {
   return found;
 }
 
-// Only three kinds of email go to Telegram: Onfido link, Companies House personal code, incorporation done.
+// Telegram only for: PVC code, verification rejected, Onfido link to do (or redo), incorporation done.
 function classify(m) {
   const from = String(m.from || ''), subj = String(m.subject || ''), text = String(m.text || '');
+  const body = subj + ' ' + text.slice(0, 1500);
   const onfido = (m.links || []).find(u => /onfido/i.test(u));
-  // Verification failed / document rejected / reminder: client must act again
-  if (/1stformations|onfido/i.test(from) && /reject|action required|not (yet )?(been )?verified|unable to (accept|verify)|could not (be )?verif|failed|resubmit|different document|reminder|expir|still (need|waiting)|outstanding/i.test(subj + ' ' + text.slice(0, 800))) {
+  // 1. Companies House personal code
+  if (m.code) return 'pvc';
+  // 2. Document / identity rejected → client must redo
+  if (/1stformations|onfido/i.test(from) && /reject|unable to accept|different document|could not (be )?verif|verification (has )?failed|not (been )?verified|resubmit|try again/i.test(body)) {
     m.onfido = onfido || (m.links || []).find(u => /sign-in|orders\.1stformations/i.test(u)) || null;
-    m.reason = (text.match(/(Address Document Rejected[^.]*|Identity Document Rejected[^.]*|[^.]*(?:reject|unable to accept|not verified)[^.]*\.)/i) || [])[0] || '';
     return 'rejected';
   }
-  if (onfido) { m.onfido = onfido; return 'onfido'; }
-  if (m.code && /companieshouse|gov\.uk/i.test(from + ' ' + text)) return 'pvc';
-  // Incorporation: only clear signals (an "Order Ref ... Confirmed" receipt is NOT incorporation)
+  // 3. Onfido link (first request or reminder) — but not the "we received your successful verification" email
+  if (onfido && !/successful id verification|have received your successful|identity has been verified/i.test(body)) { m.onfido = onfido; return 'onfido'; }
+  // 4. Incorporation: only clear signals (an "Order Ref ... Confirmed" receipt is NOT incorporation)
   const incSubj = /incorporated|incorporation (is )?complete|certificate of incorporation|is now registered|has been registered|company (is )?formed/i.test(subj);
   const incText = /(has been|was|successfully) incorporated|certificate of incorporation is attached|your company is now registered|company registration number/i.test(text.slice(0, 1500));
-  if (/1stformations|companieshouse/i.test(from) && !/order ref[^\n]*confirmed|welcome to|id verification/i.test(subj) && (incSubj || incText)) {
+  if (/1stformations|companieshouse/i.test(from) && !/order ref[^\n]*confirmed|welcome to|id verification|verification code/i.test(subj) && (incSubj || incText)) {
     const num = (text.match(/(?:company|registration) (?:registration )?(?:number|no\.?)[\s\S]{0,25}?\b((?:[A-Z]{2})?\d{6,8})\b/i) || [])[1];
     m.companyNumber = num ? (num.length < 8 && /^\d+$/.test(num) ? num.padStart(8, '0') : num) : null;
     return 'incorporated';
@@ -180,7 +178,13 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
         `INSERT INTO mail_seen (message_id, order_id, subject, links, code, snippet, received_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (message_id, order_id) DO NOTHING RETURNING id`,
         [m.messageId, o.id, m.subject, m.links.join('\n'), m.code, (kind ? '[' + kind + '] ' : '') + (m.text || '').slice(0, 300), m.date || new Date()]);
-      if (!ins.rows.length) continue; // already handled
+      if (!ins.rows.length) {
+        // Seen before: if we can now read a code we missed earlier, save it and notify once.
+        if (kind === 'pvc') {
+          const upd = await pool.query(`UPDATE mail_seen SET code=$3 WHERE message_id=$1 AND order_id=$2 AND code IS NULL RETURNING id`, [m.messageId, o.id, m.code]);
+          if (!upd.rows.length) continue;
+        } else continue;
+      }
       summary.newMessages++;
       await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${m.subject}${kind ? ' [' + kind + ']' : ''}`]);
       if (!kind) continue; // saved on the order, but not sent to Telegram
@@ -189,10 +193,10 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       if (kind === 'rejected') {
         text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.`;
       } else if (kind === 'onfido') {
-        text = `🪪 ID verification link\n${head}\n\n${m.onfido}\n\nForward this link to the client.`;
+        text = `🪪 ID verification link\n${head}\nSubject: ${m.subject}\n\n${m.onfido}\n\nForward this link to the client.`;
       } else if (kind === 'pvc') {
         await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1', [o.id, m.code]);
-        text = `🔑 Personal code (PVC)\n${head}\n\n${m.code}\n\nEnter it in the client's 1st Formations account.`;
+        text = `🔑 Personal code (PVC) — identity verified\n${head}\n\n${m.code}\n\nEnter it in the client's 1st Formations account.`;
       } else if (kind === 'incorporated') {
         await pool.query(`UPDATE orders SET status='incorporated', incorporated_on=COALESCE(incorporated_on, CURRENT_DATE),
           company_number=COALESCE(company_number, $2), updated_at=now() WHERE id=$1`, [o.id, m.companyNumber || null]);
