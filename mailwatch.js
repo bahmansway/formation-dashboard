@@ -229,7 +229,15 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
         await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Status → Incorporated (from email)']);
         text = `✅ Company incorporated\n${head}${m.companyNumber ? '\nCompany number: ' + m.companyNumber : ''}\n\nSubject: ${m.subject}`;
       }
-      const t = await telegram(text);
+      let t;
+      try { t = await telegram(text); } catch (e) { t = { ok: false, error: e.message }; }
+      if (!t.ok) {
+        // one retry after a short pause (Telegram/network hiccups)
+        await new Promise(r => setTimeout(r, 3000));
+        try { t = await telegram(text); } catch (e) { t = { ok: false, error: e.message }; }
+      }
+      console.log(`telegram ${kind} order #${o.id}: ${t.ok ? 'sent' : 'FAILED ' + t.error}`);
+      await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, t.ok ? `Telegram ✓ ${kind}` : `Telegram ✗ ${kind}: ${t.error}`]);
       if (!t.ok) summary.errors.push('telegram: ' + t.error);
     }
     await pool.query("INSERT INTO settings(key,value) VALUES('mail_last_check',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
