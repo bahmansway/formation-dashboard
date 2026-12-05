@@ -214,7 +214,9 @@ async function createMailbox(id, req) {
   const st = await getSettings();
   const r = await adm.createMailboxForOrder(o, baseUrl(req), x => mail.patternPassword(x, st.mailbox_password_pattern));
   await pool.query('UPDATE orders SET email=$2, updated_at=now() WHERE id=$1', [id, r.email]);
-  await logEvent(id, `Mailbox created: ${r.email} (webhook ${r.webhook})`);
+  // the password that adm.tools accepted is saved on the order and also used for the 1st Formations account
+  if (!r.patternUsed) await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(r.password)]);
+  await logEvent(id, `Mailbox created: ${r.email} (webhook ${r.webhook})${r.patternUsed ? '' : ' — password variant used (see “Copy password”)'}`);
   return r;
 }
 app.post('/orders/:id/create-mailbox', auth, async (req, res) => {

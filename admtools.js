@@ -122,9 +122,18 @@ async function createMailboxForOrder(order, baseUrl, passwordFor) {
   const existing = (await listBoxes(domain.id, base)).map(b => b.email.toLowerCase().split('@')[0]);
   let login = base; let n = 2;
   while (existing.includes(login)) login = base + n++;
-  const password = passwordFor(order);
-  if (!password) throw new Error('No mailbox password (set the pattern in Settings)');
-  await api('mail/box/create/save', { mail_id: domain.id, login, password, check_spam_level: 'medium' });
+  const base0 = passwordFor(order);
+  if (!base0) throw new Error('No mailbox password (set the pattern in Settings)');
+  // adm.tools rejects passwords found in leaked-password lists (e.g. "Name2026."): try safer variants
+  const first = String(order.first_name || '').trim().split(/\s+/)[0];
+  const L = slug(order.last_name).charAt(0).toUpperCase() || 'X';
+  const candidates = [base0, `${first}${L}2026.`, `${first}${L}2026.${Math.floor(10 + Math.random() * 89)}`];
+  let password = null, lastErr = null;
+  for (const pw of candidates) {
+    try { await api('mail/box/create/save', { mail_id: domain.id, login, password: pw, check_spam_level: 'medium' }); password = pw; break; }
+    catch (e) { lastErr = e; if (!/compromised|password/i.test(e.message)) throw e; }
+  }
+  if (!password) throw lastErr;
   const email = `${login}@${domain.domain}`;
   // the new box can take a moment to appear in the list
   let box = null;
@@ -137,7 +146,7 @@ async function createMailboxForOrder(order, baseUrl, passwordFor) {
     try { hook = await ensureWebhook(domain.id, box.id, baseUrl); }
     catch (e) { hook = { webhook: 'error: ' + e.message }; }
   }
-  return { email, domain: domain.domain, ...hook };
+  return { email, domain: domain.domain, password, patternUsed: password === base0, ...hook };
 }
 
 // Settings page helper: show what the API returns
