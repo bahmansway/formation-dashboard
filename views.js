@@ -88,7 +88,8 @@ ${az ? '' : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
 ${az ? '' : field('phone', 'Phone', o, { required: true })}
 </div>
-${az ? '' : `<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
+${(() => {
+  const addr = `<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
 <p class="hint">${L('Must be the real residential address.', 'Həqiqi yaşadığınız ünvan olmalıdır.')}</p>
 <div class="grid">
 ${field('address_line1', L('House / flat number', 'Ev / mənzil nömrəsi'), o, { required: true, attrs: 'placeholder="23/4"' })}
@@ -96,9 +97,16 @@ ${field('address_line2', L('Street', 'Küçə'), o, { required: true, attrs: 'pl
 ${field('city', L('City', 'Şəhər'), o, { required: true })}
 ${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
 ${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, true)}
-</div>`}
-<input type="hidden" name="residence_card" value="no">
-<label class="check"><input type="checkbox" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${L('I have a residence card (outside Azerbaijan)', 'Yaşayış kartım var (Azərbaycandan kənarda)')}</label>`;
+</div>`;
+  const tick = `<input type="hidden" name="residence_card" value="no">
+<label class="check"><input type="checkbox" id="rc-tick" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${L('I have a residence card (outside Azerbaijan)', 'Yaşayış kartım var (Azərbaycandan kənarda)')}</label>`;
+  if (!az) return addr + tick;
+  // Client form: address only when the residence card is ticked
+  return tick + `<div id="rc-address" style="display:${o.residence_card === 'yes' ? 'block' : 'none'}">${addr}</div>
+<script>(function(){var t=document.getElementById('rc-tick'),box=document.getElementById('rc-address');
+function upd(){box.style.display=t.checked?'block':'none';box.querySelectorAll('input,select').forEach(function(e){if(t.checked){if(e.dataset.req)e.required=true;}else{if(e.required){e.dataset.req='1';e.required=false;}}});}
+box.querySelectorAll('input[required],select[required]').forEach(function(e){e.dataset.req='1';});t.addEventListener('change',upd);upd();})();</script>`;
+})()}`;
 }
 
 function kycFields(o) {

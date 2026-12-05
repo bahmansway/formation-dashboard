@@ -66,3 +66,6 @@ code.big{font-size:15px;display:inline-block;padding:8px 12px;user-select:all}
 button.btn.ghost{color:var(--ink)}
 
 .b-id_verified{background:#e6f6ff;color:#0369a1}
+input[type=checkbox],input[type=radio]{width:auto;flex:none;margin:0}
+label.check{display:flex;flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap;font-weight:500;margin:12px 0}
+label.check .en{margin-left:-4px}

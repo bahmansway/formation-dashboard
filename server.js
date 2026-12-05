@@ -123,6 +123,10 @@ app.post('/apply', async (req, res, next) => {
     const o = clean(body);
     const required = ['title', 'first_name', 'last_name', 'dob', 'nationality'];
     o.residence_card = [].concat(req.body.residence_card || []).includes('yes') ? 'yes' : 'no';
+    if (o.residence_card === 'yes' && ['address_line1', 'address_line2', 'city', 'postcode', 'country'].some(k => !o[k])) {
+      return res.status(400).send(V.applyPage(req.body, 'Ünvanı tam doldurun / Fill in the full address'));
+    }
+    if (o.residence_card !== 'yes') ['address_line1', 'address_line2', 'city', 'postcode', 'country'].forEach(k => { delete o[k]; });
     if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
     await insertOrder(await withDefaults(o), 'client');
     res.send(V.thanksPage());
