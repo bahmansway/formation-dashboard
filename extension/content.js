@@ -154,6 +154,7 @@
     put('[name=user-firstname]', o.first_name, log, 'First name');
     put('[name=user-lastname]', o.last_name, log, 'Last name');
     put('[name=user-phone]', o.phone, log, 'Phone');
+    if (!o.phone) log.push('⚠ No phone on the order — type it here or add it in the dashboard.');
     // Account password: always replace (Chrome often autofills the previous client's password)
     const pw = q('[name=user-password], #efUserPasswordInput');
     if (pw && o.account_password) { setValue(pw, o.account_password); pw.dispatchEvent(new Event('blur', { bubbles: true })); log.push('Password (' + o.first_name + '2026. pattern)'); }
@@ -163,6 +164,11 @@
       if (btn) { btn.click(); await sleep(900); }
       const addNew = qa('button, a, span').find(b => norm(b.innerText) === 'add new address');
       if (addNew) { addNew.click(); await sleep(900); }
+    }
+    const missing = [['address_line1', 'house number'], ['address_line2', 'street'], ['city', 'city'], ['country', 'country']].filter(([k]) => !o[k]).map(([, l]) => l);
+    if (missing.length) {
+      log.push('⚠ This order has no ' + missing.join(', ') + ' in the dashboard. Add it there, then click Fill this page again (or type it here).');
+      return;
     }
     if (q('#_Street')) {
       put('#_NameNumber', o.address_line1, log, 'House number');

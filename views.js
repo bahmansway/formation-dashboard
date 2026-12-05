@@ -124,7 +124,13 @@ ${select('kyc_trading_start', 'When start trading', TRADING, o)}
 function orderForm(o, isNew) {
   return layout(isNew ? 'New order' : o.company_name, `
 <div class="row-between"><h1>${isNew ? 'New order' : esc(o.company_name)} ${isNew ? '' : badge(o.status)}</h1>
-${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method="post" action="/orders/${o.id}/create-mailbox" style="margin:0"><button type="submit">Create mailbox</button></form>` : ''}${o.email && (o.status === 'new' || o.status === 'paid') ? `<a class="btn" target="_blank" rel="noopener" href="https://www.1stformations.co.uk/buy/privacy-package/?fd_order=${o.id}">Pay at 1st Formations →</a>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
+${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method="post" action="/orders/${o.id}/create-mailbox" style="margin:0"><button type="submit">Create mailbox</button></form>` : ''}${(() => {
+  if (!(o.status === 'new' || o.status === 'paid')) return '';
+  const need = [['email', 'email'], ['phone', 'phone'], ['address_line1', 'house number'], ['address_line2', 'street'], ['city', 'city'], ['postcode', 'postcode'], ['country', 'country'], ['dob', 'date of birth'], ['nationality', 'nationality']].filter(([k]) => !o[k]).map(([, l]) => l);
+  return need.length
+    ? `<span class="badge b-id_check" title="Fill these in and save first">Missing for checkout: ${need.join(', ')}</span>`
+    : `<a class="btn" target="_blank" rel="noopener" href="https://www.1stformations.co.uk/buy/privacy-package/?fd_order=${o.id}">Pay at 1st Formations →</a>`;
+})()}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
