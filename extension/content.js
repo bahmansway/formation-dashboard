@@ -376,6 +376,72 @@
     return clickNext() ? 'next' : 'no button';
   }
 
+
+  // ---------- 1st Formations order tracker: email → login code from the mailbox → PVC ----------
+  async function trackerFlow() {
+    if (location.host !== 'orders.1stformations.co.uk') return;
+    const params = new URLSearchParams(location.search);
+    if (params.get('fd_order')) await chrome.storage.local.set({ fdOrder: params.get('fd_order'), fdTracker: true });
+    const st = await chrome.storage.local.get(['fdOrder', 'fdTracker']);
+    if (!st.fdTracker || !st.fdOrder) return;
+    await selectOrder(st.fdOrder);
+    let o;
+    try { o = await send({ type: 'get', id: st.fdOrder }); } catch (e) { return msg('Error: ' + e.message); }
+    const textHas = re => re.test(document.body.innerText);
+    const fillInput = (el, v) => { setValue(el, v); el.dispatchEvent(new Event('blur', { bubbles: true })); };
+    const button = re => qa('button').find(b => re.test(b.innerText.trim()));
+    let stage = '';
+    for (let i = 0; i < 120; i++) {           // up to ~6 minutes
+      await sleep(3000);
+      // 1) sign-in form: email
+      const email = q('input[type=email]');
+      if (email && !textHas(/one-time password/i)) {
+        if (stage !== 'email') {
+          stage = 'email';
+          fillInput(email, o.email);
+          await sleep(500);
+          const b = button(/track order/i);
+          if (b && !b.disabled) { b.click(); msg('Tracker: email entered, waiting for the login code…'); }
+        }
+        continue;
+      }
+      // 2) one-time code
+      if (textHas(/one-time password/i)) {
+        if (stage !== 'otp') { stage = 'otp'; this_requested = Date.now(); msg('Tracker: reading the login code from ' + o.email + '…'); }
+        if (i % 3 === 0) send({ type: 'checkmail', id: o.id }).catch(() => {});
+        const fresh = await send({ type: 'get', id: o.id }).catch(() => null);
+        if (fresh && fresh.otp && new Date(fresh.otp_at).getTime() > this_requested - 90000) {
+          const boxes = qa('input').filter(x => x.type !== 'hidden' && x.type !== 'email' && !x.closest('#fd-panel'));
+          if (boxes.length >= 6) fresh.otp.split('').forEach((c, k) => boxes[k] && fillInput(boxes[k], c));
+          else if (boxes[0]) fillInput(boxes[0], fresh.otp);
+          await sleep(600);
+          const b = button(/confirm/i);
+          if (b) b.click();
+          msg('Tracker: login code entered.');
+          stage = 'logged';
+        }
+        continue;
+      }
+      // 3) logged in: PVC field
+      if (/order tracking/i.test(document.body.innerText)) {
+        if (textHas(/PVC code submitted successfully|PVC Collected/i)) { msg('Tracker: PVC already collected ✓ Nothing to do.'); await chrome.storage.local.set({ fdTracker: false }); return; }
+        const pvcInput = qa('input').find(x => /pvc|verification code|personal code/i.test([x.name, x.id, x.placeholder, x.getAttribute('aria-label'), (x.labels && x.labels[0] && x.labels[0].innerText) || '', (x.closest('div') || {}).innerText || ''].join(' ')));
+        if (pvcInput) {
+          if (!o.pvc) { msg('Tracker: no PVC on the order yet. Waiting for the Companies House email.'); continue; }
+          if (norm(pvcInput.value) !== norm(o.pvc)) fillInput(pvcInput, o.pvc);
+          msg('Tracker: PVC ' + o.pvc + ' filled in. Check it and click Submit.');
+          await chrome.storage.local.set({ fdTracker: false });
+          return;
+        }
+        // PVC box may sit behind a button
+        const open = button(/enter (your )?pvc|add pvc|submit pvc|provide/i);
+        if (open && stage !== 'opened') { stage = 'opened'; open.click(); }
+      }
+    }
+  }
+  let this_requested = Date.now();
+  trackerFlow().catch(e => msg('Tracker error: ' + e.message));
+
   // ---------- automatic mode (started by "Pay at 1st Formations" in the dashboard) ----------
   const autoKey = 'fdAuto';
   const getAuto = () => chrome.storage.local.get([autoKey, 'fdOrder', 'fdNeedBasket']);

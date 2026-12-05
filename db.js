@@ -61,6 +61,8 @@ async function init() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS mailbox_password TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS pvc TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS residence_card TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_otp TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_otp_at TIMESTAMPTZ;
     ALTER TABLE IF EXISTS mail_seen ADD COLUMN IF NOT EXISTS snippet TEXT;
     CREATE TABLE IF NOT EXISTS mail_seen (
       id SERIAL PRIMARY KEY,

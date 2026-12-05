@@ -17,6 +17,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'list') return api('/api/orders');
     if (msg.type === 'get') return api('/api/orders/' + msg.id);
     if (msg.type === 'update') return api('/api/orders/' + msg.id, { method: 'POST', body: JSON.stringify(msg.data) });
+    if (msg.type === 'checkmail') return api('/api/orders/' + msg.id + '/check-mail', { method: 'POST', body: '{}' });
     if (msg.type === 'config') return { baseUrl: self.FD_CONFIG && self.FD_CONFIG.baseUrl };
     throw new Error('unknown message');
   })().then(data => reply({ ok: true, data }), err => reply({ ok: false, error: err.message }));

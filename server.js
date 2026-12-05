@@ -322,8 +322,15 @@ app.get('/api/orders/:id', apiAuth, async (req, res, next) => {
     // 1st Formations account password = same pattern as the mailbox (e.g. Tarana2026.)
     const { rows } = await pool.query('SELECT mailbox_password FROM orders WHERE id=$1', [o.id]);
     o.account_password = mail.decrypt(rows[0].mailbox_password) || mail.patternPassword(o, (await getSettings()).mailbox_password_pattern);
+    const fresh = o.last_otp_at && (Date.now() - new Date(o.last_otp_at).getTime()) < 10 * 60 * 1000;
+    o.otp = fresh ? o.last_otp : null;
+    o.otp_at = fresh ? o.last_otp_at : null;
     res.json(o);
   } catch (e) { next(e); }
+});
+app.post('/api/orders/:id/check-mail', apiAuth, async (req, res) => {
+  const r = await mail.checkAll('filler', req.params.id).catch(e => ({ error: e.message }));
+  res.json(r || {});
 });
 app.post('/api/orders/:id', apiAuth, async (req, res, next) => {
   try {

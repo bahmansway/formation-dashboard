@@ -119,7 +119,7 @@ function classify(m) {
   const body = subj + ' ' + text.slice(0, 1500);
   const onfido = (m.links || []).find(u => /onfido/i.test(u));
   // 0. 1st Formations order-tracker one-time login code
-  if (/1stformations/i.test(from) && /one[- ]time (password|code)|verification code|login code|OTP/i.test(body)) {
+  if (/1stformations/i.test(from) && /one[- ]time (password|passcode|code)|passcode|sign in(to)? .*order tracker|login code|\bOTP\b/i.test(body)) {
     const otp = (text.match(/\b(\d{6})\b/) || [])[1];
     if (otp) { m.otp = otp; return 'otp'; }
   }
@@ -164,6 +164,9 @@ async function backfillStatuses() {
 let running = false;
 async function checkAll(reason = 'schedule', onlyOrderId = null) {
   if (running) return { skipped: true };
+  if (!onlyOrderId && process.env.ADM_API_TOKEN && process.env.PUBLIC_URL) {
+    try { await require('./admtools').syncAllWebhooks(process.env.PUBLIC_URL); } catch (e) { console.error('webhook sync', e.message); }
+  }
   running = true;
   const summary = { checked: 0, newMessages: 0, errors: [] };
   try {
@@ -215,6 +218,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
       let text;
       if (kind === 'otp') {
+        await pool.query('UPDATE orders SET last_otp=$2, last_otp_at=now() WHERE id=$1', [o.id, m.otp]);
         text = `🔐 Login code: ${m.otp}\n${o.company_name} · ${o.email}\n(1st Formations order tracker, valid a few minutes)`;
       } else if (kind === 'rejected') {
         text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.`;

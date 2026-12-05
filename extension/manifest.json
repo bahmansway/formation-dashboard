@@ -1,15 +1,32 @@
 {
   "manifest_version": 3,
   "name": "Formation Desk Filler",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Fills 1st Formations pages from Formation Desk orders. Never types passwords or card numbers.",
-  "permissions": ["storage"],
-  "host_permissions": ["https://www.1stformations.co.uk/*", "https://*.up.railway.app/*"],
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [{
-    "matches": ["https://www.1stformations.co.uk/*"],
-    "js": ["content.js"],
-    "css": ["panel.css"],
-    "run_at": "document_idle"
-  }]
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.1stformations.co.uk/*",
+    "https://*.up.railway.app/*",
+    "https://orders.1stformations.co.uk/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.1stformations.co.uk/*",
+        "https://orders.1stformations.co.uk/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "panel.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }
