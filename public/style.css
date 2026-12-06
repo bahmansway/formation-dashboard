@@ -69,3 +69,5 @@ button.btn.ghost{color:var(--ink)}
 input[type=checkbox],input[type=radio]{width:auto;flex:none;margin:0}
 label.check{display:flex;flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap;font-weight:500;margin:12px 0}
 label.check .en{margin-left:-4px}
+
+.b-link_received{background:#fdf2ff;color:#a21caf}.b-pvc_submitted{background:#ecfdf5;color:#047857}

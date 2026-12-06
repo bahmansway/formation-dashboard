@@ -143,19 +143,23 @@ function classify(m) {
   return null;
 }
 
+// Status only moves forward
+const ORDER = ['new', 'paid', 'submitted', 'id_check', 'link_received', 'id_verified', 'pvc_submitted', 'incorporated'];
+async function advanceStatus(id, to, note) {
+  const allowed = ORDER.slice(0, ORDER.indexOf(to));
+  const r = await pool.query(`UPDATE orders SET status=$2, updated_at=now() WHERE id=$1 AND status = ANY($3) RETURNING id`, [id, to, allowed]);
+  if (r.rows.length) await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [id, note]);
+}
 // "ID verified" signals: Companies House "Your identity has been verified", or 1st Formations "received your successful ID verification"
 function isVerified(m) {
   const t = String(m.subject || '') + ' ' + String(m.text || '').slice(0, 1500);
   return /your identity has been verified|received your successful id verification|id verification (was |has been )?successful|pvc collected/i.test(t);
 }
-async function markVerified(id) {
-  const r = await pool.query(`UPDATE orders SET status='id_verified', updated_at=now() WHERE id=$1 AND status IN ('submitted','id_check') RETURNING id`, [id]);
-  if (r.rows.length) await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [id, 'Status → ID verified (from email)']);
-}
+async function markVerified(id) { await advanceStatus(id, 'id_verified', 'Status → PVC received (from email)'); }
 // One-off on start: orders whose saved emails already show verification
 async function backfillStatuses() {
   const { rows } = await pool.query(`SELECT DISTINCT o.id FROM orders o JOIN mail_seen m ON m.order_id=o.id
-    WHERE o.status IN ('submitted','id_check') AND (m.code IS NOT NULL OR o.pvc IS NOT NULL
+    WHERE o.status IN ('submitted','id_check','link_received') AND (m.code IS NOT NULL OR o.pvc IS NOT NULL
       OR m.subject ~* 'identity has been verified' OR m.snippet ~* '(received your successful id verification|identity has been verified)')`);
   for (const r of rows) await markVerified(r.id);
   return rows.length;
@@ -173,7 +177,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
     if (!env('MAIL_HOST')) throw new Error('MAIL_HOST not set');
     const { rows: orders } = onlyOrderId
       ? await pool.query('SELECT * FROM orders WHERE id=$1 AND email IS NOT NULL', [onlyOrderId])
-      : await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check','id_verified') AND email IS NOT NULL`);
+      : await pool.query(`SELECT * FROM orders WHERE status IN ('submitted','id_check','link_received','id_verified','pvc_submitted') AND email IS NOT NULL`);
     if (!orders.length) return summary;
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24 * 21); // last 3 weeks
     const results = []; // [order, message]
@@ -213,6 +217,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       }
       summary.newMessages++;
       await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, `Email: ${m.subject}${kind ? ' [' + kind + ']' : ''}`]);
+      if (kind === 'onfido') await advanceStatus(o.id, 'link_received', 'Status → Verification link received (from email)');
       if (isVerified(m) || kind === 'pvc') await markVerified(o.id);
       if (!kind) continue; // saved on the order, but not sent to Telegram
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
@@ -315,4 +320,4 @@ async function latestEmails(user, pass, n = 6) {
   return out.reverse();
 }
 
-module.exports = { latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+module.exports = { advanceStatus, latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };

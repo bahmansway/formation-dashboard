@@ -9,7 +9,9 @@ const STATUSES = [
   ['paid', 'Paid at 1st Formations'],
   ['submitted', 'Details submitted'],
   ['id_check', 'Waiting ID verification'],
-  ['id_verified', 'ID verified (PVC)'],
+  ['link_received', 'Verification link received'],
+  ['id_verified', 'PVC received'],
+  ['pvc_submitted', 'PVC submitted to 1st Formations'],
   ['incorporated', 'Incorporated'],
   ['cancelled', 'Cancelled'],
 ];
@@ -130,7 +132,7 @@ ${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method
   return need.length
     ? `<span class="badge b-id_check" title="Fill these in and save first">Missing for checkout: ${need.join(', ')}</span>`
     : `<a class="btn" target="_blank" rel="noopener" href="https://www.1stformations.co.uk/buy/privacy-package/?fd_order=${o.id}">Pay at 1st Formations →</a>`;
-})()}${o.order_ref && ['id_check', 'id_verified', 'submitted'].includes(o.status) ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://orders.1stformations.co.uk/sign-in?orderId=${esc(o.order_ref)}&fd_order=${o.id}">Enter PVC at 1st Formations →</a>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
+})()}${o.order_ref && ['id_check', 'link_received', 'id_verified', 'submitted'].includes(o.status) ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://orders.1stformations.co.uk/sign-in?orderId=${esc(o.order_ref)}&fd_order=${o.id}">Enter PVC at 1st Formations →</a>` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}

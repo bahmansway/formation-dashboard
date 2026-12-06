@@ -5,7 +5,7 @@ const { pool, getSettings } = require('./db');
 const mail = require('./mailwatch');
 
 const env = k => process.env[k];
-const STATUS = { new: 'New', paid: 'Paid', submitted: 'Details submitted', id_check: 'Waiting ID', id_verified: 'ID verified ✓', incorporated: 'Incorporated', cancelled: 'Cancelled' };
+const STATUS = { new: 'New', paid: 'Paid', submitted: 'Details submitted', id_check: 'Waiting ID', link_received: '🪪 Link received', id_verified: '🔑 PVC received', pvc_submitted: '📨 PVC submitted', incorporated: 'Incorporated', cancelled: 'Cancelled' };
 const KEYBOARD = { keyboard: [[{ text: '📊 Status' }, { text: '📬 Mailbox' }]], resize_keyboard: true };
 
 async function call(method, body) {

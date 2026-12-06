@@ -424,14 +424,19 @@
       }
       // 3) logged in: PVC field
       if (/order tracking/i.test(document.body.innerText)) {
-        if (textHas(/PVC code submitted successfully|PVC Collected/i)) { msg('Tracker: PVC already collected ✓ Nothing to do.'); await chrome.storage.local.set({ fdTracker: false }); return; }
+        if (textHas(/PVC code submitted successfully|PVC Collected/i)) {
+          await send({ type: 'update', id: o.id, data: { status: 'pvc_submitted', event: 'PVC submitted to 1st Formations (seen on order tracker)' } }).catch(() => {});
+          msg('Tracker: PVC is in at 1st Formations ✓ Status → PVC submitted.');
+          await chrome.storage.local.set({ fdTracker: false });
+          return;
+        }
         const pvcInput = qa('input').find(x => /pvc|verification code|personal code/i.test([x.name, x.id, x.placeholder, x.getAttribute('aria-label'), (x.labels && x.labels[0] && x.labels[0].innerText) || '', (x.closest('div') || {}).innerText || ''].join(' ')));
         if (pvcInput) {
           if (!o.pvc) { msg('Tracker: no PVC on the order yet. Waiting for the Companies House email.'); continue; }
           if (norm(pvcInput.value) !== norm(o.pvc)) fillInput(pvcInput, o.pvc);
           msg('Tracker: PVC ' + o.pvc + ' filled in. Check it and click Submit.');
-          await chrome.storage.local.set({ fdTracker: false });
-          return;
+          stage = 'pvc-filled';
+          continue; // keep watching until the page says it was submitted
         }
         // PVC box may sit behind a button
         const open = button(/enter (your )?pvc|add pvc|submit pvc|provide/i);
