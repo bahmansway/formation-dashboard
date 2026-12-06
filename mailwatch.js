@@ -216,14 +216,17 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
       if (isVerified(m) || kind === 'pvc') await markVerified(o.id);
       if (!kind) continue; // saved on the order, but not sent to Telegram
       const head = `${o.company_name}\n${o.first_name} ${o.last_name} · ${o.email}`;
+      // address given to 1st Formations — the client must prove this address in the Onfido check
+      const addr = [o.address_line1, o.address_line2, o.city, o.postcode, o.country].filter(Boolean).join(', ');
+      const addrBlock = `\n\n🏠 Address on the application:\n${addr || '(no address on the order)'}`;
       let text;
       if (kind === 'otp') {
         await pool.query('UPDATE orders SET last_otp=$2, last_otp_at=now() WHERE id=$1', [o.id, m.otp]);
         text = `🔐 Login code: ${m.otp}\n${o.company_name} · ${o.email}\n(1st Formations order tracker, valid a few minutes)`;
       } else if (kind === 'rejected') {
-        text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.`;
+        text = `❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject}${m.reason ? '\n' + m.reason.trim().slice(0, 300) : ''}${m.onfido ? '\n\n' + m.onfido : ''}\n\nSend this to the client again.${addrBlock}`;
       } else if (kind === 'onfido') {
-        text = `🪪 ID verification link\n${head}\nSubject: ${m.subject}\n\n${m.onfido}\n\nForward this link to the client.`;
+        text = `🪪 ID verification link\n${head}\nSubject: ${m.subject}\n\n${m.onfido}\n\nForward this link to the client.${addrBlock}`;
       } else if (kind === 'pvc') {
         await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1', [o.id, m.code]);
         text = `🔑 Personal code (PVC) — identity verified\n${head}\n\n${m.code}\n\nEnter it in the client's 1st Formations account.`;
