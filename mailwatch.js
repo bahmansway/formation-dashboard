@@ -162,7 +162,11 @@ async function backfillStatuses() {
     WHERE o.status IN ('submitted','id_check','link_received') AND (m.code IS NOT NULL OR o.pvc IS NOT NULL
       OR m.subject ~* 'identity has been verified' OR m.snippet ~* '(received your successful id verification|identity has been verified)')`);
   for (const r of rows) await markVerified(r.id);
-  return rows.length;
+  // orders that already got their Onfido link
+  const links = await pool.query(`SELECT DISTINCT o.id FROM orders o JOIN mail_seen m ON m.order_id=o.id
+    WHERE o.status IN ('submitted','id_check') AND (m.snippet LIKE '[onfido]%' OR m.snippet LIKE '[rejected]%' OR m.links ~* 'onfido')`);
+  for (const r of links.rows) await advanceStatus(r.id, 'link_received', 'Status → Verification link received (from earlier email)');
+  return rows.length + links.rows.length;
 }
 
 let running = false;
