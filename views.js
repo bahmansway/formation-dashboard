@@ -70,6 +70,29 @@ function listSelect(name, label, all, top, o, required = false, placeholder = '�
 <optgroup label="All">${all.map(x => `<option ${top.includes(x) ? '' : sel(x)}>${esc(x)}</option>`).join('')}</optgroup></select></label>`;
 }
 
+// Date of birth: type it (DD.MM.YYYY) or pick it from the calendar. Saves as YYYY-MM-DD in "dob".
+function dobField(label, o) {
+  const iso = o.dob ? String(o.dob).slice(0, 10) : '';
+  const shown = iso ? iso.split('-').reverse().join('.') : '';
+  return `<label><span>${label} *</span>
+<div class="dob">
+<input type="text" class="dob-text" inputmode="numeric" placeholder="DD.MM.YYYY" value="${esc(shown)}" autocomplete="bday" required maxlength="10">
+<button type="button" class="dob-cal" title="Calendar">📅</button>
+<input type="date" class="dob-pick" value="${esc(iso)}" tabindex="-1" aria-hidden="true">
+<input type="hidden" name="dob" value="${esc(iso)}">
+</div><small class="dob-msg"></small></label>
+<script>(function(){var s=document.currentScript.previousElementSibling,t=s.querySelector('.dob-text'),p=s.querySelector('.dob-pick'),h=s.querySelector('input[name=dob]'),b=s.querySelector('.dob-cal'),m=s.querySelector('.dob-msg');
+function fromText(){var d=t.value.replace(/[^0-9]/g,'');
+ if(d.length>2&&t.value.length<=10){var f=d.slice(0,2)+(d.length>2?'.'+d.slice(2,4):'')+(d.length>4?'.'+d.slice(4,8):'');if(document.activeElement===t&&!/[^0-9.]/.test(t.value))t.value=f;}
+ var x=/^(\\d{2})\\.(\\d{2})\\.(\\d{4})$/.exec(t.value);
+ if(x){var dt=new Date(+x[3],+x[2]-1,+x[1]);var ok=dt.getFullYear()==+x[3]&&dt.getMonth()==+x[2]-1&&dt.getDate()==+x[1]&&+x[3]>1900&&dt<new Date();
+  if(ok){h.value=x[3]+'-'+x[2]+'-'+x[1];p.value=h.value;t.setCustomValidity('');m.textContent='';}else{h.value='';t.setCustomValidity('Invalid date');m.textContent='Invalid date';}}
+ else{h.value='';t.setCustomValidity(t.value?'DD.MM.YYYY':'');}}
+t.addEventListener('input',fromText);t.addEventListener('blur',fromText);
+p.addEventListener('change',function(){if(p.value){h.value=p.value;t.value=p.value.split('-').reverse().join('.');t.setCustomValidity('');m.textContent='';}});
+b.addEventListener('click',function(){try{p.showPicker();}catch(e){p.focus();p.click();}});})();</script>`;
+}
+
 function textarea(name, label, o, { min = 0, hint = '' } = {}) {
   return `<label><span>${label}</span><textarea name="${name}" rows="2" ${min ? `minlength="${min}"` : ''}>${esc(o[name])}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
 }
@@ -84,7 +107,7 @@ function personFields(o, az) {
 ${select('title', L('Title', 'Müraciət'), TITLES, o, true)}
 ${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
 ${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
-${field('dob', L('Date of birth', 'Doğum tarixi'), o, { type: 'date', required: true })}
+${dobField(L('Date of birth', 'Doğum tarixi'), o)}
 ${listSelect('nationality', L('Nationality', 'Vətəndaşlıq'), LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
 ${az ? '' : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}

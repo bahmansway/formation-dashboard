@@ -71,3 +71,9 @@ label.check{display:flex;flex-direction:row;align-items:center;gap:8px;flex-wrap
 label.check .en{margin-left:-4px}
 
 .b-link_received{background:#fdf2ff;color:#a21caf}.b-pvc_submitted{background:#ecfdf5;color:#047857}
+
+.dob{position:relative;display:flex;gap:6px;align-items:center}
+.dob .dob-text{flex:1}
+.dob .dob-cal{background:#fff;border:1px solid #cfd4dc;color:var(--ink);padding:7px 10px;font-weight:400}
+.dob .dob-pick{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.dob-msg{color:var(--bad)}
