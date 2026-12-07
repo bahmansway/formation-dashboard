@@ -132,15 +132,32 @@ function classify(m) {
   }
   // 3. Onfido link (first request or reminder) — but not the "we received your successful verification" email
   if (onfido && !/successful id verification|have received your successful|identity has been verified/i.test(body)) { m.onfido = onfido; return 'onfido'; }
-  // 4. Incorporation: only clear signals (an "Order Ref ... Confirmed" receipt is NOT incorporation)
+  // 4. Company formed. Real signals seen so far:
+  //   Companies House: "New registered email address for RUSLAN MIRISHOV LTD (17619824)"
+  //   1st Formations:  "Order Ref. 6278048 Order Fulfilment" … "Congratulations! Your new company …"
+  const chNum = /companieshouse|gov\.uk/i.test(from) && /registered email address for .+\(([A-Z]{0,2}\d{6,8})\)/i.exec(subj + ' ' + text.slice(0, 400));
+  const fulfil = /1stformations/i.test(from) && (/order fulfil+ment/i.test(subj) || /congratulations!? your new company/i.test(text.slice(0, 1500)));
   const incSubj = /incorporated|incorporation (is )?complete|certificate of incorporation|is now registered|has been registered|company (is )?formed/i.test(subj);
-  const incText = /(has been|was|successfully) incorporated|certificate of incorporation is attached|your company is now registered|company registration number/i.test(text.slice(0, 1500));
-  if (/1stformations|companieshouse/i.test(from) && !/order ref[^\n]*confirmed|welcome to|id verification|verification code/i.test(subj) && (incSubj || incText)) {
-    const num = (text.match(/(?:company|registration) (?:registration )?(?:number|no\.?)[\s\S]{0,25}?\b((?:[A-Z]{2})?\d{6,8})\b/i) || [])[1];
+  const incText = /(has been|was|successfully) incorporated|certificate of incorporation is attached|your company is now registered/i.test(text.slice(0, 1500));
+  if (chNum || fulfil || (/1stformations|companieshouse/i.test(from) && !/order ref[^\n]*confirmed|welcome to|id verification|verification code/i.test(subj) && (incSubj || incText))) {
+    const num = chNum ? chNum[1] : (text.match(/(?:company|registration) (?:registration )?(?:number|no\.?)[\s\S]{0,25}?\b((?:[A-Z]{2})?\d{6,8})\b/i) || [])[1];
     m.companyNumber = num ? (num.length < 8 && /^\d+$/.test(num) ? num.padStart(8, '0') : num) : null;
     return 'incorporated';
   }
   return null;
+}
+
+// Company formed: set status/number; return the Telegram text only when something new is known
+async function incorporatedText(o, number) {
+  const before = (await pool.query('SELECT status, company_number FROM orders WHERE id=$1', [o.id])).rows[0] || {};
+  await pool.query(`UPDATE orders SET status='incorporated', incorporated_on=COALESCE(incorporated_on, CURRENT_DATE),
+    company_number=COALESCE(company_number, $2), updated_at=now() WHERE id=$1`, [o.id, number || null]);
+  const newStatus = before.status !== 'incorporated';
+  const newNumber = number && !before.company_number;
+  if (newStatus) await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Status → Incorporated (from email)']);
+  if (!newStatus && !newNumber) return null;
+  const num = number || before.company_number;
+  return `✅ Company formed\n${o.company_name}\nCompany number: ${num || '(not in this email yet — will follow)'}\n${o.first_name} ${o.last_name} · ${o.email}${num ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + num : ''}`;
 }
 
 // Status only moves forward
@@ -166,6 +183,19 @@ async function backfillStatuses() {
   const links = await pool.query(`SELECT DISTINCT o.id FROM orders o JOIN mail_seen m ON m.order_id=o.id
     WHERE o.status IN ('submitted','id_check') AND (m.snippet LIKE '[onfido]%' OR m.snippet LIKE '[rejected]%' OR m.links ~* 'onfido')`);
   for (const r of links.rows) await advanceStatus(r.id, 'link_received', 'Status → Verification link received (from earlier email)');
+  // companies already formed (emails seen before this rule existed) → set number/status and announce once
+  const formed = await pool.query(`SELECT o.*, m.subject FROM orders o JOIN mail_seen m ON m.order_id=o.id
+    WHERE (o.status <> 'incorporated' OR o.company_number IS NULL)
+      AND (m.subject ~* 'registered email address for .*\\([A-Z]{0,2}[0-9]{6,8}\\)' OR m.subject ~* 'order fulfil+ment')
+    ORDER BY o.id, m.subject ~* 'registered email address' DESC`);
+  const done = new Set();
+  for (const r of formed.rows) {
+    if (done.has(r.id)) continue;
+    const num = (/\(([A-Z]{0,2}\d{6,8})\)/.exec(r.subject) || [])[1] || null;
+    const t = await incorporatedText(r, num);
+    if (num || !formed.rows.some(x => x.id === r.id && /registered email address/i.test(x.subject))) done.add(r.id);
+    if (t) { const res = await telegram(t).catch(e => ({ ok: false, error: e.message })); console.log(`telegram incorporated (backfill) order #${r.id}: ${res.ok ? 'sent' : 'FAILED ' + res.error}`); }
+  }
   return rows.length + links.rows.length;
 }
 
@@ -240,10 +270,8 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
         await pool.query('UPDATE orders SET pvc=$2, updated_at=now() WHERE id=$1', [o.id, m.code]);
         text = `🔑 Personal code (PVC) — identity verified\n${head}\n\n${m.code}\n\nEnter it in the client's 1st Formations account.`;
       } else if (kind === 'incorporated') {
-        await pool.query(`UPDATE orders SET status='incorporated', incorporated_on=COALESCE(incorporated_on, CURRENT_DATE),
-          company_number=COALESCE(company_number, $2), updated_at=now() WHERE id=$1`, [o.id, m.companyNumber || null]);
-        await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Status → Incorporated (from email)']);
-        text = `✅ Company incorporated\n${head}${m.companyNumber ? '\nCompany number: ' + m.companyNumber : ''}\n\nSubject: ${m.subject}`;
+        text = await incorporatedText(o, m.companyNumber);
+        if (!text) continue; // already announced with this number
       }
       let t;
       try { t = await telegram(text); } catch (e) { t = { ok: false, error: e.message }; }
@@ -324,4 +352,4 @@ async function latestEmails(user, pass, n = 6) {
   return out.reverse();
 }
 
-module.exports = { advanceStatus, latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+module.exports = { backfillStatuses, advanceStatus, latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
