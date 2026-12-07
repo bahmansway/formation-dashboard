@@ -18,6 +18,7 @@ const DEFAULT_SETTINGS = {
   default_sic_label: 'Retail sale via mail order houses or via Internet',
   mailbox_password_pattern: '{First}2026.',
   client_mail_domains: '',
+  partners: '',
   kyc_countries: 'United Kingdom, Poland, Germany',
   kyc_trading_start: 'Immediately',
 };
@@ -62,6 +63,7 @@ async function init() {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS pvc TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS residence_card TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_otp TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS partner TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS last_otp_at TIMESTAMPTZ;
     ALTER TABLE IF EXISTS mail_seen ADD COLUMN IF NOT EXISTS snippet TEXT;
     CREATE TABLE IF NOT EXISTS mail_seen (

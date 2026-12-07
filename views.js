@@ -37,15 +37,17 @@ function loginPage(error) {
 ${error ? `<p class="err">${esc(error)}</p>` : ''}<button>Log in</button></form></div>`, { nav: false });
 }
 
-function dashboard(orders, counts, q, status) {
+function dashboard(orders, counts, q, status, partner = '', partners = []) {
   const tabs = [['', 'All'], ...STATUSES].map(([k, l]) =>
-    `<a class="tab ${status === k ? 'on' : ''}" href="/?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}">${l}${k ? ` <b>${counts[k] || 0}</b>` : ''}</a>`).join('');
+    `<a class="tab ${status === k ? 'on' : ''}" href="/?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}${partner ? '&partner=' + encodeURIComponent(partner) : ''}">${l}${k ? ` <b>${counts[k] || 0}</b>` : ''}</a>`).join('');
   const rows = orders.map(o => `<tr onclick="location='/orders/${o.id}'">
-<td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)} · ${esc(o.email)}</div></td>
+<td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)} · ${esc(o.email)}${o.partner ? ` · <span class="badge" style="font-size:11px;padding:1px 7px">🤝 ${esc(o.partner)}</span>` : ''}</div></td>
 <td>${badge(o.status)}</td><td>${esc(o.order_ref || '')}</td><td>${esc(o.company_number || '')}</td>
 <td>${day(o.created_at)}</td><td class="r">${money(o.price)}</td><td class="r">${o.price != null ? money(o.price - (o.cost || 0)) : '—'}</td></tr>`).join('');
   return layout('Orders', `<div class="row-between"><h1>Orders</h1>
-<form class="search"><input type="hidden" name="status" value="${esc(status)}"><input name="q" placeholder="Search name, email, company…" value="${esc(q)}"></form></div>
+<form class="search"><input type="hidden" name="status" value="${esc(status)}">
+<select name="partner" onchange="this.form.submit()" style="width:auto"><option value="">All partners</option>${partners.map(p => `<option ${partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+<input name="q" placeholder="Search name, email, company…" value="${esc(q)}"></form></div>
 <div class="tabs">${tabs}</div>
 <div class="card flush"><table class="list"><thead><tr><th>#</th><th>Company / client</th><th>Status</th><th>1F order</th><th>Company no.</th><th>Created</th><th class="r">Price</th><th class="r">Profit</th></tr></thead>
 <tbody>${rows || '<tr><td colspan="8" class="empty">No orders yet. Click “+ New order” or send clients your form link (Settings).</td></tr>'}</tbody></table></div>`, { active: 'orders' });
@@ -98,23 +100,60 @@ function textarea(name, label, o, { min = 0, hint = '' } = {}) {
 }
 
 // Shared person + KYC fields. az=true shows Azerbaijani labels for the public form.
-function personFields(o, az) {
-  const L = (en, a) => az ? `${a} <span class="en">/ ${en}</span>` : en;
+// Client form texts — editable in Settings → Client form (stored as settings "form_<key>")
+const FORM_TEXTS = [
+  ['heading', 'Heading', 'UK şirkət qeydiyyatı', 'UK company registration'],
+  ['intro', 'Intro line', 'Formu doldurun, biz sizinlə əlaqə saxlayacağıq.', 'Fill in the form and we will contact you.'],
+  ['partner', 'Partner field', 'Partnyor', 'Partner'],
+  ['partner_hint', 'Partner hint', 'Sizi kim yönləndirib?', 'Who referred you?'],
+  ['person', 'Person section', 'Direktor / səhmdar', 'Director / shareholder'],
+  ['person_hint', 'Person hint', 'Adları pasportda olduğu kimi yazın.', 'Write names exactly as on the passport.'],
+  ['title', 'Title', 'Müraciət', 'Title'],
+  ['first_name', 'First name', 'Ad', 'First name(s)'],
+  ['last_name', 'Last name', 'Soyad', 'Last name(s)'],
+  ['dob', 'Date of birth', 'Doğum tarixi', 'Date of birth'],
+  ['nationality', 'Nationality', 'Vətəndaşlıq', 'Nationality'],
+  ['residence', 'Residence card tick box', 'Yaşayış kartım var (Azərbaycandan kənarda)', 'I have a residence card (outside Azerbaijan)'],
+  ['address', 'Address section', 'Yaşayış ünvanı', 'Home address'],
+  ['business', 'Business section', 'Biznes', 'Business'],
+  ['business_q', 'Business question', 'Nə ilə məşğul olacaqsınız?', 'What will the business do?'],
+  ['consent', 'Confirm tick box', 'Məlumatların düzgün olduğunu təsdiq edirəm', 'I confirm the details are correct'],
+  ['submit', 'Submit button', 'Göndər', 'Submit'],
+  ['thanks', 'Thank-you heading', 'Təşəkkürlər!', 'Thank you!'],
+  ['thanks_text', 'Thank-you text', 'Məlumatlarınız qəbul edildi. Növbəti addımlar e-poçtunuza göndəriləcək.', 'Your details were received. Next steps will be sent to your email.'],
+];
+const FORM_SWITCHES = [
+  ['show_business', 'Show the business question', '1'],
+  ['require_business', 'Business question is required', '0'],
+  ['show_residence', 'Show the residence card tick box (address appears when ticked)', '1'],
+  ['show_english', 'Show English next to Azerbaijani', '1'],
+];
+function formCfg(s = {}) {
+  const c = {};
+  FORM_TEXTS.forEach(([k, , az, en]) => { c[k + '_az'] = s['form_' + k + '_az'] != null && s['form_' + k + '_az'] !== '' ? s['form_' + k + '_az'] : az; c[k + '_en'] = s['form_' + k + '_en'] != null && s['form_' + k + '_en'] !== '' ? s['form_' + k + '_en'] : en; });
+  FORM_SWITCHES.forEach(([k, , d]) => { c[k] = (s['form_' + k] != null && s['form_' + k] !== '' ? s['form_' + k] : d) === '1'; });
+  return c;
+}
+const partnerList = s => String(s.partners || '').split('\n').map(x => x.trim()).filter(Boolean);
+
+function personFields(o, az, cfg = formCfg()) {
+  const L = (en, a) => az ? `${esc(a)}${cfg.show_english ? ` <span class="en">/ ${esc(en)}</span>` : ''}` : en;
+  const C = k => L(cfg[k + '_en'], cfg[k + '_az']);
   return `
-<h2>${L('Director / shareholder', 'Direktor / səhmdar')}</h2>
-<p class="hint">${L('Write names exactly as on the passport.', 'Adları pasportda olduğu kimi yazın.')}</p>
+<h2>${az ? C('person') : 'Director / shareholder'}</h2>
+<p class="hint">${az ? C('person_hint') : 'Write names exactly as on the passport.'}</p>
 <div class="grid">
-${select('title', L('Title', 'Müraciət'), TITLES, o, true)}
-${field('first_name', L('First name(s)', 'Ad'), o, { required: true })}
-${field('last_name', L('Last name(s)', 'Soyad'), o, { required: true })}
-${dobField(L('Date of birth', 'Doğum tarixi'), o)}
-${listSelect('nationality', L('Nationality', 'Vətəndaşlıq'), LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
+${select('title', az ? C('title') : 'Title', TITLES, o, true)}
+${field('first_name', az ? C('first_name') : 'First name(s)', o, { required: true })}
+${field('last_name', az ? C('last_name') : 'Last name(s)', o, { required: true })}
+${dobField(az ? C('dob') : 'Date of birth', o)}
+${listSelect('nationality', az ? C('nationality') : 'Nationality', LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
 ${az ? '' : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
 ${az ? '' : field('phone', 'Phone', o, { required: true })}
 </div>
 ${(() => {
-  const addr = `<h2>${L('Home address (used everywhere)', 'Yaşayış ünvanı')}</h2>
+  const addr = `<h2>${az ? C('address') : 'Home address (used everywhere)'}</h2>
 <p class="hint">${L('Must be the real residential address.', 'Həqiqi yaşadığınız ünvan olmalıdır.')}</p>
 <div class="grid">
 ${field('address_line1', L('House / flat number', 'Ev / mənzil nömrəsi'), o, { required: true, attrs: 'placeholder="23/4"' })}
@@ -124,8 +163,9 @@ ${field('postcode', L('Postcode', 'Poçt indeksi'), o, { required: true })}
 ${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, true)}
 </div>`;
   const tick = `<input type="hidden" name="residence_card" value="no">
-<label class="check"><input type="checkbox" id="rc-tick" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${L('I have a residence card (outside Azerbaijan)', 'Yaşayış kartım var (Azərbaycandan kənarda)')}</label>`;
+<label class="check"><input type="checkbox" id="rc-tick" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${az ? C('residence') : 'I have a residence card (outside Azerbaijan)'}</label>`;
   if (!az) return addr + tick;
+  if (!cfg.show_residence) return '';
   // Client form: address only when the residence card is ticked
   return tick + `<div id="rc-address" style="display:${o.residence_card === 'yes' ? 'block' : 'none'}">${addr}</div>
 <script>(function(){var t=document.getElementById('rc-tick'),box=document.getElementById('rc-address');
@@ -159,6 +199,7 @@ ${isNew ? '' : `<div class="actions" style="margin:0">${!o.email ? `<form method
 ${o.pvc ? `<button type="button" class="btn ghost" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(o.pvc))});this.textContent='PVC copied ✓'">Copy PVC</button>` : ''}` : ''}<form method="post" action="/orders/${o.id}/rewording" style="margin:0"><button class="btn ghost" type="submit">New KYC wording</button></form><a class="btn ghost" href="/orders/${o.id}/sheet">Copy sheet</a></div>`}</div>
 <form method="post" action="${isNew ? '/orders' : '/orders/' + o.id}" class="card">
 <h2>Company</h2><div class="grid">
+<label><span>Partner</span><input name="partner" list="partner-list" value="${esc(o.partner)}" placeholder="who referred the client"><datalist id="partner-list">${(o.__partners || []).map(p => `<option value="${esc(p)}">`).join('')}</datalist></label>
 ${field('company_name', 'Company name', o, { hint: 'Leave empty → “FIRST LAST LTD”' })}
 ${field('sic_code', 'SIC code', o)}
 </div>
@@ -255,24 +296,46 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 <div class="card"><h2>KYC wording (new for every order)</h2>
 <p class="hint">Each order gets its own wording of the same story: sole director · home furniture and outdoor tools sold online through marketplaces · personal savings from years of employment · no UK address. Three examples (refresh for more):</p>
 ${samples.map(k => `<div class="sample"><p><b>Relationship:</b> ${esc(k.kyc_relationship)}</p><p><b>Purpose:</b> ${esc(k.kyc_purpose)}</p><p><b>Funding:</b> ${esc(k.kyc_funding)}</p><p><b>Address services:</b> ${esc(k.kyc_address_reason)}</p></div>`).join('')}
-</div>`, { active: 'settings' });
-}
-
-function applyPage(o, error) {
-  return layout('Şirkət qeydiyyatı', `<div class="narrow-wide"><h1>UK şirkət qeydiyyatı <span class="en">/ UK company registration</span></h1>
-<p class="hint">Formu doldurun, biz sizinlə əlaqə saxlayacağıq. <span class="en">Fill in the form and we will contact you.</span></p>
-${error ? `<p class="err">${esc(error)}</p>` : ''}
-<form method="post" action="/apply" class="card">${personFields(o, true)}
-<h2>Biznes <span class="en">/ Business</span></h2><div class="grid">
-<label>Nə ilə məşğul olacaqsınız? <span class="en">/ What will the business do?</span><textarea name="kyc_purpose" rows="2">${esc(o.kyc_purpose)}</textarea></label>
 </div>
-<label class="check"><input type="checkbox" name="consent" required> Məlumatların düzgün olduğunu təsdiq edirəm <span class="en">/ I confirm the details are correct</span></label>
-<div class="actions"><button>Göndər / Submit</button></div></form></div>`, { nav: false });
+<form method="post" action="/settings/partners" class="card" id="partners"><h2>Partners</h2>
+<p class="hint">Shown as a required list at the top of the client form. Rename a partner here and all their orders follow. Empty a row to remove it from the list (old orders keep the name).</p>
+${(() => { const counts = s.__partnerCounts || {}; return partnerList(s).map(p => `<div class="row-between" style="justify-content:flex-start;gap:8px;margin-bottom:6px"><input type="hidden" name="partner_old" value="${esc(p)}"><input name="partner_new" value="${esc(p)}" style="max-width:320px"><span class="hint" style="margin:0">${counts[p] || 0} order(s)</span></div>`).join(''); })()}
+${[1, 2, 3].map(() => `<div style="margin-bottom:6px"><input type="hidden" name="partner_old" value=""><input name="partner_new" placeholder="+ new partner" style="max-width:320px"></div>`).join('')}
+<div class="actions"><button>Save partners</button></div></form>
+<form method="post" action="/settings/form" class="card" id="clientform"><h2>Client form</h2>
+<p class="hint">Edit what clients see at <code>${esc(baseUrl)}/apply</code>. Empty a box to go back to the default text.</p>
+<div class="grid">${FORM_SWITCHES.map(([k, l]) => `<label class="check"><input type="hidden" name="form_${k}" value="0"><input type="checkbox" name="form_${k}" value="1" ${formCfg(s)[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+<table class="sheet" style="width:100%;margin-top:10px"><tr><th></th><th>Azərbaycan</th><th>English</th></tr>
+${FORM_TEXTS.map(([k, l]) => `<tr><th>${esc(l)}</th><td><input name="form_${k}_az" value="${esc(formCfg(s)[k + '_az'])}"></td><td><input name="form_${k}_en" value="${esc(formCfg(s)[k + '_en'])}"></td></tr>`).join('')}
+</table>
+<div class="actions"><button>Save client form</button><a class="btn ghost" href="/apply" target="_blank">Open the form →</a></div></form>`, { active: 'settings' });
 }
 
-function thanksPage() {
-  return layout('Təşəkkürlər', `<div class="card narrow"><h1>Təşəkkürlər! <span class="en">/ Thank you!</span></h1>
-<p>Məlumatlarınız qəbul edildi. Növbəti addımlar e-poçtunuza göndəriləcək.</p><p class="en">Your details were received. Next steps will be sent to your email.</p></div>`, { nav: false });
+function applyPage(o, error, s = {}) {
+  const cfg = formCfg(s);
+  const L = (az, en) => `${esc(az)}${cfg.show_english ? ` <span class="en">/ ${esc(en)}</span>` : ''}`;
+  const C = k => L(cfg[k + '_az'], cfg[k + '_en']);
+  const partners = partnerList(s);
+  const partnerInput = partners.length
+    ? `<select name="partner" required><option value="">—</option>${partners.map(p => `<option ${o.partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`
+    : `<input name="partner" required value="${esc(o.partner)}">`;
+  return layout(cfg.heading_az, `<div class="narrow-wide"><h1>${C('heading')}</h1>
+<p class="hint">${C('intro')}</p>
+${error ? `<p class="err">${esc(error)}</p>` : ''}
+<form method="post" action="/apply" class="card">
+<div class="partner-box"><label><span>${C('partner')} *</span>${partnerInput}<small>${C('partner_hint')}</small></label></div>
+${personFields(o, true, cfg)}
+${cfg.show_business ? `<h2>${C('business')}</h2><div class="grid">
+<label><span>${C('business_q')}${cfg.require_business ? ' *' : ''}</span><textarea name="kyc_purpose" rows="2" ${cfg.require_business ? 'required' : ''}>${esc(o.kyc_purpose)}</textarea></label>
+</div>` : ''}
+<label class="check"><input type="checkbox" name="consent" required> ${C('consent')}</label>
+<div class="actions"><button>${esc(cfg.submit_az)}${cfg.show_english ? ' / ' + esc(cfg.submit_en) : ''}</button></div></form></div>`, { nav: false });
+}
+
+function thanksPage(s = {}) {
+  const cfg = formCfg(s);
+  return layout(cfg.thanks_az, `<div class="card narrow"><h1>${esc(cfg.thanks_az)}${cfg.show_english ? ` <span class="en">/ ${esc(cfg.thanks_en)}</span>` : ''}</h1>
+<p>${esc(cfg.thanks_text_az)}</p>${cfg.show_english ? `<p class="en">${esc(cfg.thanks_text_en)}</p>` : ''}</div>`, { nav: false });
 }
 
 module.exports = { layout, loginPage, dashboard, orderForm, sheet, finance, settingsPage, applyPage, thanksPage, STATUSES, statusLabel };

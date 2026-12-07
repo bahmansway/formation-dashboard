@@ -30,7 +30,7 @@ async function statusText() {
   const open = rows.filter(o => !['incorporated', 'cancelled'].includes(o.status));
   if (open.length) lines.push('');
   open.slice(0, 25).forEach(o => {
-    lines.push(`#${o.id} ${o.company_name} — ${STATUS[o.status] || o.status}${o.order_ref ? ' · 1F ' + o.order_ref : ''}${o.pvc ? ' · PVC ✓' : ''}`);
+    lines.push(`#${o.id} ${o.company_name} — ${STATUS[o.status] || o.status}${o.order_ref ? ' · 1F ' + o.order_ref : ''}${o.pvc ? ' · PVC ✓' : ''}${o.partner ? ' · 🤝 ' + o.partner : ''}`);
     if (o.last_subject) lines.push(`   ✉️ ${o.last_subject.slice(0, 70)} (${ago(o.last_at)})`);
   });
   const done = rows.filter(o => o.status === 'incorporated').slice(0, 5);

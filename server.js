@@ -24,7 +24,7 @@ const SESSION = sign('admin-session');
 const ORDER_FIELDS = ['company_name', 'sic_code', 'title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality',
   'address_line1', 'address_line2', 'city', 'postcode', 'country',
   'kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start',
-  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc', 'residence_card'];
+  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc', 'residence_card', 'partner'];
 const NUMERIC = ['price', 'cost'];
 const DATES = ['dob', 'incorporated_on', 'paid_on'];
 const STATUS_KEYS = V.STATUSES.map(s => s[0]);
@@ -115,21 +115,22 @@ app.post('/login', (req, res) => {
 app.get('/logout', (req, res) => { res.setHeader('Set-Cookie', 'fd_session=; Path=/; Max-Age=0'); res.redirect('/login'); });
 
 // ---------- public client form ----------
-app.get('/apply', (req, res) => res.send(V.applyPage({})));
+app.get('/apply', async (req, res) => res.send(V.applyPage({}, null, await getSettings())));
 app.post('/apply', async (req, res, next) => {
   try {
     const body = { ...req.body };
     delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
     const o = clean(body);
-    const required = ['title', 'first_name', 'last_name', 'dob', 'nationality'];
+    const st = await getSettings();
+    const required = ['partner', 'title', 'first_name', 'last_name', 'dob', 'nationality'];
     o.residence_card = [].concat(req.body.residence_card || []).includes('yes') ? 'yes' : 'no';
     if (o.residence_card === 'yes' && ['address_line1', 'address_line2', 'city', 'postcode', 'country'].some(k => !o[k])) {
-      return res.status(400).send(V.applyPage(req.body, 'Ünvanı tam doldurun / Fill in the full address'));
+      return res.status(400).send(V.applyPage(req.body, 'Ünvanı tam doldurun / Fill in the full address', st));
     }
     if (o.residence_card !== 'yes') ['address_line1', 'address_line2', 'city', 'postcode', 'country'].forEach(k => { delete o[k]; });
-    if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields'));
+    if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields', st));
     await insertOrder(await withDefaults(o), 'client');
-    res.send(V.thanksPage());
+    res.send(V.thanksPage(st));
   } catch (e) { next(e); }
 });
 
@@ -140,15 +141,20 @@ app.get('/', auth, async (req, res, next) => {
     const status = STATUS_KEYS.includes(req.query.status) ? req.query.status : '';
     const where = [], args = [];
     if (status) { args.push(status); where.push(`status=$${args.length}`); }
+    const partner = (req.query.partner || '').trim();
+    if (partner) { args.push(partner); where.push(`partner=$${args.length}`); }
     if (q) { args.push('%' + q + '%'); where.push(`(company_name ILIKE $${args.length} OR first_name ILIKE $${args.length} OR last_name ILIKE $${args.length} OR email ILIKE $${args.length} OR order_ref ILIKE $${args.length})`); }
     const { rows } = await pool.query(`SELECT * FROM orders ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 500`, args);
     const c = await pool.query('SELECT status, count(*)::int n FROM orders GROUP BY status');
     const counts = Object.fromEntries(c.rows.map(r => [r.status, r.n]));
-    res.send(V.dashboard(rows, counts, q, status));
+    const pl = (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
+    const listed = String((await getSettings()).partners || '').split('\n').map(x => x.trim()).filter(Boolean);
+    res.send(V.dashboard(rows, counts, q, status, partner, [...new Set([...listed, ...pl])]));
   } catch (e) { next(e); }
 });
 
-app.get('/orders/new', auth, async (req, res) => res.send(V.orderForm(await withDefaults({ status: 'new' }), true)));
+const partnersFor = async () => String((await getSettings()).partners || '').split('\n').map(x => x.trim()).filter(Boolean);
+app.get('/orders/new', auth, async (req, res) => { const o = await withDefaults({ status: 'new' }); o.__partners = await partnersFor(); res.send(V.orderForm(o, true)); });
 function newMailboxPassword() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ', a = 'abcdefghijkmnopqrstuvwxyz', d = '23456789', sym = '!@#%';
   const pick = set => set[crypto.randomInt(set.length)];
@@ -182,6 +188,7 @@ app.get('/orders/:id', auth, async (req, res, next) => {
     if (!o) return res.status(404).send(V.layout('Not found', '<h1>Order not found</h1>'));
     o.events = (await pool.query('SELECT * FROM order_events WHERE order_id=$1 ORDER BY at DESC', [o.id])).rows;
     o.mails = (await pool.query('SELECT * FROM mail_seen WHERE order_id=$1 ORDER BY received_at DESC', [o.id])).rows;
+    o.__partners = await partnersFor();
     res.send(V.orderForm(o, false));
   } catch (e) { next(e); }
 });
@@ -270,7 +277,9 @@ app.get('/settings', auth, async (req, res) => {
     hours: `${process.env.MAIL_HOUR_FROM || 11}:00–${String(process.env.MAIL_HOUR_TO || 2).padStart(2, '0')}:00 Baku, every ${process.env.MAIL_EVERY_HOURS || 2} h`,
     note: req.query.mail || '',
   };
-  res.send(V.settingsPage(await getSettings(), baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()), mailStatus));
+  const st = await getSettings();
+  st.__partnerCounts = Object.fromEntries((await pool.query("SELECT partner, count(*)::int n FROM orders WHERE partner IS NOT NULL GROUP BY 1")).rows.map(r => [r.partner, r.n]));
+  res.send(V.settingsPage(st, baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()), mailStatus));
 });
 app.post('/mail/check', auth, async (req, res) => {
   const r = await mail.checkAll('manual');
@@ -287,6 +296,33 @@ app.post('/mail/telegram-test', auth, async (req, res) => {
     note = r.ok ? 'Test message sent to Telegram.' : 'Telegram error: ' + r.error;
   }
   res.redirect('/settings?mail=' + encodeURIComponent(note) + '#mail');
+});
+const setSetting = (k, v) => pool.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value', [k, v]);
+app.post('/settings/partners', auth, async (req, res, next) => {
+  try {
+    const olds = [].concat(req.body.partner_old || []), news = [].concat(req.body.partner_new || []);
+    const list = [];
+    for (let i = 0; i < news.length; i++) {
+      const o = String(olds[i] || '').trim(), n = String(news[i] || '').trim();
+      if (n && !list.includes(n)) list.push(n);
+      if (o && n && o !== n) {
+        await pool.query('UPDATE orders SET partner=$2 WHERE partner=$1', [o, n]);
+        await pool.query("INSERT INTO order_events(order_id, text) SELECT id, $1 FROM orders WHERE partner=$2", [`Partner renamed: ${o} → ${n}`, n]);
+      }
+    }
+    await setSetting('partners', list.join('\n'));
+    res.redirect('/settings?saved=1#partners');
+  } catch (e) { next(e); }
+});
+app.post('/settings/form', auth, async (req, res, next) => {
+  try {
+    for (const [k, v] of Object.entries(req.body)) {
+      if (!/^form_[a-z_]+$/.test(k)) continue;
+      const val = [].concat(v).includes('1') && /^form_(show|require)_/.test(k) ? '1' : (/^form_(show|require)_/.test(k) ? '0' : String([].concat(v)[0] || '').trim());
+      await setSetting(k, val);
+    }
+    res.redirect('/settings?saved=1#clientform');
+  } catch (e) { next(e); }
 });
 app.post('/settings', auth, async (req, res, next) => {
   try {

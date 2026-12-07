@@ -77,3 +77,8 @@ label.check .en{margin-left:-4px}
 .dob .dob-cal{background:#fff;border:1px solid #cfd4dc;color:var(--ink);padding:7px 10px;font-weight:400}
 .dob .dob-pick{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
 .dob-msg{color:var(--bad)}
+
+.partner-box{background:#fff8e6;border:1px solid #f3d68a;border-radius:10px;padding:14px 16px;margin-bottom:18px}
+.partner-box label span{font-size:15px;font-weight:700}
+.partner-box select,.partner-box input{font-size:15px}
+.sheet input{width:100%}
