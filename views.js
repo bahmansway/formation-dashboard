@@ -298,10 +298,9 @@ ${m.note ? `<p class="ok">${esc(m.note)}</p>` : ''}
 ${samples.map(k => `<div class="sample"><p><b>Relationship:</b> ${esc(k.kyc_relationship)}</p><p><b>Purpose:</b> ${esc(k.kyc_purpose)}</p><p><b>Funding:</b> ${esc(k.kyc_funding)}</p><p><b>Address services:</b> ${esc(k.kyc_address_reason)}</p></div>`).join('')}
 </div>
 <form method="post" action="/settings/partners" class="card" id="partners"><h2>Partners</h2>
-<p class="hint">Shown as a required list at the top of the client form. Rename a partner here and all their orders follow. Empty a row to remove it from the list (old orders keep the name).</p>
-${(() => { const counts = s.__partnerCounts || {}; return partnerList(s).map(p => `<div class="row-between" style="justify-content:flex-start;gap:8px;margin-bottom:6px"><input type="hidden" name="partner_old" value="${esc(p)}"><input name="partner_new" value="${esc(p)}" style="max-width:320px"><span class="hint" style="margin:0">${counts[p] || 0} order(s)</span></div>`).join(''); })()}
-${[1, 2, 3].map(() => `<div style="margin-bottom:6px"><input type="hidden" name="partner_old" value=""><input name="partner_new" placeholder="+ new partner" style="max-width:320px"></div>`).join('')}
-<div class="actions"><button>Save partners</button></div></form>
+<p class="hint">Names typed by clients on the form. Fix or rename a name here and all its orders follow (type the same name on two rows to merge them).</p>
+${(() => { const counts = s.__partnerCounts || {}; const names = Object.keys(counts); return names.length ? names.map(p => `<div class="row-between" style="justify-content:flex-start;gap:8px;margin-bottom:6px"><input type="hidden" name="partner_old" value="${esc(p)}"><input name="partner_new" value="${esc(p)}" style="max-width:320px"><span class="hint" style="margin:0">${counts[p]} order(s)</span></div>`).join('') + '<div class="actions"><button>Save partners</button></div>' : '<p class="hint">No partners yet.</p>'; })()}
+</form>
 <form method="post" action="/settings/form" class="card" id="clientform"><h2>Client form</h2>
 <p class="hint">Edit what clients see at <code>${esc(baseUrl)}/apply</code>. Empty a box to go back to the default text.</p>
 <div class="grid">${FORM_SWITCHES.map(([k, l]) => `<label class="check"><input type="hidden" name="form_${k}" value="0"><input type="checkbox" name="form_${k}" value="1" ${formCfg(s)[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
@@ -315,10 +314,7 @@ function applyPage(o, error, s = {}) {
   const cfg = formCfg(s);
   const L = (az, en) => `${esc(az)}${cfg.show_english ? ` <span class="en">/ ${esc(en)}</span>` : ''}`;
   const C = k => L(cfg[k + '_az'], cfg[k + '_en']);
-  const partners = partnerList(s);
-  const partnerInput = partners.length
-    ? `<select name="partner" required><option value="">—</option>${partners.map(p => `<option ${o.partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>`
-    : `<input name="partner" required value="${esc(o.partner)}">`;
+  const partnerInput = `<input name="partner" required value="${esc(o.partner)}" autocomplete="off">`;
   return layout(cfg.heading_az, `<div class="narrow-wide"><h1>${C('heading')}</h1>
 <p class="hint">${C('intro')}</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ''}

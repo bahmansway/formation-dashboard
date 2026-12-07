@@ -148,12 +148,11 @@ app.get('/', auth, async (req, res, next) => {
     const c = await pool.query('SELECT status, count(*)::int n FROM orders GROUP BY status');
     const counts = Object.fromEntries(c.rows.map(r => [r.status, r.n]));
     const pl = (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
-    const listed = String((await getSettings()).partners || '').split('\n').map(x => x.trim()).filter(Boolean);
-    res.send(V.dashboard(rows, counts, q, status, partner, [...new Set([...listed, ...pl])]));
+    res.send(V.dashboard(rows, counts, q, status, partner, pl));
   } catch (e) { next(e); }
 });
 
-const partnersFor = async () => String((await getSettings()).partners || '').split('\n').map(x => x.trim()).filter(Boolean);
+const partnersFor = async () => (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
 app.get('/orders/new', auth, async (req, res) => { const o = await withDefaults({ status: 'new' }); o.__partners = await partnersFor(); res.send(V.orderForm(o, true)); });
 function newMailboxPassword() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ', a = 'abcdefghijkmnopqrstuvwxyz', d = '23456789', sym = '!@#%';
@@ -278,7 +277,7 @@ app.get('/settings', auth, async (req, res) => {
     note: req.query.mail || '',
   };
   const st = await getSettings();
-  st.__partnerCounts = Object.fromEntries((await pool.query("SELECT partner, count(*)::int n FROM orders WHERE partner IS NOT NULL GROUP BY 1")).rows.map(r => [r.partner, r.n]));
+  st.__partnerCounts = Object.fromEntries((await pool.query("SELECT partner, count(*)::int n FROM orders WHERE partner IS NOT NULL AND partner <> '' GROUP BY 1 ORDER BY 1")).rows.map(r => [r.partner, r.n]));
   res.send(V.settingsPage(st, baseUrl(req), API_KEY, req.query.saved, [1, 2, 3].map(() => generateKyc()), mailStatus));
 });
 app.post('/mail/check', auth, async (req, res) => {
@@ -301,16 +300,13 @@ const setSetting = (k, v) => pool.query('INSERT INTO settings(key,value) VALUES(
 app.post('/settings/partners', auth, async (req, res, next) => {
   try {
     const olds = [].concat(req.body.partner_old || []), news = [].concat(req.body.partner_new || []);
-    const list = [];
-    for (let i = 0; i < news.length; i++) {
+    for (let i = 0; i < olds.length; i++) {
       const o = String(olds[i] || '').trim(), n = String(news[i] || '').trim();
-      if (n && !list.includes(n)) list.push(n);
       if (o && n && o !== n) {
-        await pool.query('UPDATE orders SET partner=$2 WHERE partner=$1', [o, n]);
-        await pool.query("INSERT INTO order_events(order_id, text) SELECT id, $1 FROM orders WHERE partner=$2", [`Partner renamed: ${o} → ${n}`, n]);
+        const r = await pool.query('UPDATE orders SET partner=$2 WHERE partner=$1 RETURNING id', [o, n]);
+        for (const { id } of r.rows) await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [id, `Partner renamed: ${o} → ${n}`]);
       }
     }
-    await setSetting('partners', list.join('\n'));
     res.redirect('/settings?saved=1#partners');
   } catch (e) { next(e); }
 });
