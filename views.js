@@ -21,10 +21,11 @@ const badge = s => `<span class="badge b-${esc(s)}">${esc(statusLabel(s))}</span
 const TITLES = ['Mr', 'Mrs', 'Ms', 'Miss', 'Dr'];
 const TRADING = ['Immediately', 'Within 1 month', 'In 1 to 3 months', 'In 3 to 6 months', 'In 6 to 12 months', 'In more than 12 months', "I don't plan to trade (e.g. holding company or protecting a name)", 'Not sure yet'];
 
+const ASSET_V = Date.now().toString(36);
 function layout(title, body, { nav = true, active = '' } = {}) {
   const link = (href, label, key) => `<a href="${href}" class="${active === key ? 'on' : ''}">${label}</a>`;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Formation Desk</title><link rel="stylesheet" href="/style.css"></head><body>
+<meta name="theme-color" content="#f5f5f7"><title>${esc(title)} · Formation Desk</title><link rel="stylesheet" href="/style.css?v=${ASSET_V}"><script src="/app.js?v=${ASSET_V}" defer></script></head><body>
 ${nav ? `<header class="top"><div class="brand">Formation Desk</div><nav>
 ${link('/', 'Orders', 'orders')}${link('/orders/new', '+ New order', 'new')}${link('/finance', 'Cost &amp; Profit', 'finance')}${link('/settings', 'Settings', 'settings')}
 <a href="/logout" class="muted">Log out</a></nav></header>` : ''}
@@ -40,8 +41,8 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}<button>Log in</button></form>
 function dashboard(orders, counts, q, status, partner = '', partners = [], archived = false, archivedCount = 0) {
   const keep = `${q ? '&q=' + encodeURIComponent(q) : ''}${partner ? '&partner=' + encodeURIComponent(partner) : ''}`;
   const tabs = [['', 'All'], ...STATUSES].map(([k, l]) =>
-    `<a class="tab ${!archived && status === k ? 'on' : ''}" href="/?status=${k}${keep}">${l}${k ? ` <b>${counts[k] || 0}</b>` : ''}</a>`).join('')
-    + `<a class="tab ${archived ? 'on' : ''}" href="/?archived=1${keep}">🗄 Archived <b>${archivedCount}</b></a>`;
+    `<a class="tab ${!archived && status === k ? 'on' : ''}" data-k="${k}" href="/?status=${k}${keep}">${l}${k ? ` <b>${counts[k] || 0}</b>` : ''}</a>`).join('')
+    + `<a class="tab ${archived ? 'on' : ''}" data-k="archived" href="/?archived=1${keep}">🗄 Archived <b>${archivedCount}</b></a>`;
   const stop = 'onclick="event.stopPropagation()"';
   const actions = o => {
     const b = [];
@@ -49,15 +50,15 @@ function dashboard(orders, counts, q, status, partner = '', partners = [], archi
       b.push(`<a class="btn" target="_blank" rel="noopener" ${stop.slice(0, -1)};try{navigator.clipboard.writeText(${esc(JSON.stringify(o.email || ''))})}catch(e){}" href="https://orders.1stformations.co.uk/sign-in?orderId=${esc(o.order_ref)}&email=${encodeURIComponent(o.email || '')}&fd_order=${o.id}" title="Opens the 1F tracker and copies ${esc(o.email || '')}">Submit PVC →</a>`);
       b.push(`<button type="button" class="btn ghost" ${stop.slice(0, -1)};navigator.clipboard.writeText(${esc(JSON.stringify(o.pvc))});this.textContent='Copied ✓'">Copy PVC</button>`);
     }
-    b.push(`<form method="post" action="/orders/${o.id}/archive" style="margin:0" ${stop}><input type="hidden" name="back" value="${archived ? '/?archived=1' : '/?status=' + esc(status)}${esc(keep)}">${archived ? '<button class="btn ghost">↩ Restore</button>' : '<input type="hidden" name="archived" value="1"><button class="btn ghost" title="Hide from the dashboard (see 🗄 Archived)">✅ Complete</button>'}</form>`);
+    b.push(`<form method="post" action="/orders/${o.id}/archive" class="js-archive" data-on="${archived ? '0' : '1'}" style="margin:0" ${stop}><input type="hidden" name="back" value="${archived ? '/?archived=1' : '/?status=' + esc(status)}${esc(keep)}">${archived ? '<button class="btn ghost">↩ Restore</button>' : '<input type="hidden" name="archived" value="1"><button class="btn ghost" title="Hide from the dashboard (see 🗄 Archived)">✅ Complete</button>'}</form>`);
     return `<div class="row-actions">${b.join('')}</div>`;
   };
-  const rows = orders.map(o => `<tr onclick="location='/orders/${o.id}'">
-<td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)} · ${esc(o.email)}${o.partner ? ` · <span class="badge" style="font-size:11px;padding:1px 7px">🤝 ${esc(o.partner)}</span>` : ''}</div></td>
+  const rows = orders.map(o => `<tr data-href="/orders/${o.id}" data-status="${esc(o.status)}" onclick="if(!window.fetch)location='/orders/${o.id}'">
+<td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)}${o.email ? ' · ' + esc(o.email) : ''}${o.partner ? ` · <span class="badge" style="font-size:11px;padding:1px 7px">🤝 ${esc(o.partner)}</span>` : ''}</div></td>
 <td>${badge(o.status)}${o.pvc ? `<div class="sub">PVC ${esc(o.pvc)}</div>` : ''}</td><td class="r">${actions(o)}</td></tr>`).join('');
   return layout('Orders', `<div class="row-between"><h1>Orders</h1>
 <form class="search">${archived ? '<input type="hidden" name="archived" value="1">' : `<input type="hidden" name="status" value="${esc(status)}">`}
-<select name="partner" onchange="this.form.submit()" style="width:auto"><option value="">All partners</option>${partners.map(p => `<option ${partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
+<select name="partner" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()" style="width:auto"><option value="">All partners</option>${partners.map(p => `<option ${partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
 <input name="q" placeholder="Search name, email, company…" value="${esc(q)}"></form></div>
 <div class="tabs">${tabs}</div>
 <div class="card flush"><table class="list"><thead><tr><th>#</th><th>Company / client</th><th>Status</th><th></th></tr></thead>

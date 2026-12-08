@@ -13,7 +13,7 @@ const app = express();
 app.set('trust proxy', true);
 app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '30d' }));
 
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin';
 const API_KEY = process.env.API_KEY || 'dev-key';
@@ -141,6 +141,7 @@ app.post('/orders/:id/archive', auth, async (req, res, next) => {
     const on = req.body.archived === '1';
     await pool.query('UPDATE orders SET archived=$2 WHERE id=$1', [req.params.id, on]);
     await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [req.params.id, on ? 'Completed — archived' : 'Restored from archive']);
+    if (req.get('X-Fd')) return res.json({ ok: true, archived: on });
     const back = String(req.body.back || '/');
     res.redirect(back.startsWith('/') && !back.startsWith('//') ? back : '/');
   } catch (e) { next(e); }
