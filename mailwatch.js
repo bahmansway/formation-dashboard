@@ -45,7 +45,7 @@ async function telegram(text) {
   if (!token || !chat) return { ok: false, error: 'TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set' };
   const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }),
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true, reply_markup: { inline_keyboard: [[{ text: '✅ Complete', callback_data: 'done' }]] } }),
   });
   const j = await r.json().catch(() => ({}));
   return j.ok ? { ok: true } : { ok: false, error: j.description || ('HTTP ' + r.status) };
