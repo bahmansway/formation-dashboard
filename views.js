@@ -113,7 +113,7 @@ const FORM_TEXTS = [
   ['last_name', 'Last name', 'Soyad', 'Last name(s)'],
   ['dob', 'Date of birth', 'Doğum tarixi', 'Date of birth'],
   ['nationality', 'Nationality', 'Vətəndaşlıq', 'Nationality'],
-  ['live_country', 'Country you live in', 'Yaşadığınız ölkə', 'Country you live in'],
+  ['residence', 'Residence card tick box', 'Yaşayış kartım var (Azərbaycandan kənarda)', 'I have a residence card (outside Azerbaijan)'],
   ['address', 'Address section', 'Yaşayış ünvanı', 'Home address'],
   ['business', 'Business section', 'Biznes', 'Business'],
   ['business_q', 'Business question', 'Nə ilə məşğul olacaqsınız?', 'What will the business do?'],
@@ -125,6 +125,7 @@ const FORM_TEXTS = [
 const FORM_SWITCHES = [
   ['show_business', 'Show the business question', '1'],
   ['require_business', 'Business question is required', '0'],
+  ['show_residence', 'Show the residence card tick box (address appears when ticked)', '1'],
   ['show_english', 'Show English next to Azerbaijani', '1'],
 ];
 function formCfg(s = {}) {
@@ -147,7 +148,6 @@ ${field('first_name', az ? C('first_name') : 'First name(s)', o, { required: tru
 ${field('last_name', az ? C('last_name') : 'Last name(s)', o, { required: true })}
 ${dobField(az ? C('dob') : 'Date of birth', o)}
 ${listSelect('nationality', az ? C('nationality') : 'Nationality', LISTS.NATIONALITIES, LISTS.TOP_NATIONALITIES, o, true)}
-${listSelect('live_country', az ? C('live_country') : 'Country they live in', LISTS.COUNTRIES, LISTS.TOP_COUNTRIES, o, az)}
 ${az ? '' : field('email', 'Email', o, { type: 'email', hint: o.id ? 'Empty? Use “Create mailbox” above.' : 'Leave empty to create name.surname@ one of your domains' })}
 ${!az && !o.id ? `<label class="check" style="align-self:end"><input type="checkbox" name="create_mailbox" checked> Create mailbox in adm.tools</label>` : ''}
 ${az ? '' : field('phone', 'Phone', o, { required: true })}
@@ -165,7 +165,12 @@ ${listSelect('country', L('Country', 'Ölkə'), LISTS.COUNTRIES, LISTS.TOP_COUNT
   const tick = `<input type="hidden" name="residence_card" value="no">
 <label class="check"><input type="checkbox" id="rc-tick" name="residence_card" value="yes" ${o.residence_card === 'yes' ? 'checked' : ''}> ${az ? C('residence') : 'I have a residence card (outside Azerbaijan)'}</label>`;
   if (!az) return addr + tick;
-  return ''; // client form: no address, only the country they live in
+  if (!cfg.show_residence) return '';
+  // Client form: address only when the residence card is ticked
+  return tick + `<div id="rc-address" style="display:${o.residence_card === 'yes' ? 'block' : 'none'}">${addr}</div>
+<script>(function(){var t=document.getElementById('rc-tick'),box=document.getElementById('rc-address');
+function upd(){box.style.display=t.checked?'block':'none';box.querySelectorAll('input,select').forEach(function(e){if(t.checked){if(e.dataset.req)e.required=true;}else{if(e.required){e.dataset.req='1';e.required=false;}}});}
+box.querySelectorAll('input[required],select[required]').forEach(function(e){e.dataset.req='1';});t.addEventListener('change',upd);upd();})();</script>`;
 })()}`;
 }
 

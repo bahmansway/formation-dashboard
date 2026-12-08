@@ -24,7 +24,7 @@ const SESSION = sign('admin-session');
 const ORDER_FIELDS = ['company_name', 'sic_code', 'title', 'first_name', 'last_name', 'dob', 'email', 'phone', 'nationality',
   'address_line1', 'address_line2', 'city', 'postcode', 'country',
   'kyc_relationship', 'kyc_purpose', 'kyc_funding', 'kyc_countries', 'kyc_address_reason', 'kyc_trading_start',
-  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc', 'residence_card', 'partner', 'live_country'];
+  'order_ref', 'company_number', 'incorporated_on', 'price', 'cost', 'paid_on', 'notes', 'status', 'pvc', 'residence_card', 'partner'];
 const NUMERIC = ['price', 'cost'];
 const DATES = ['dob', 'incorporated_on', 'paid_on'];
 const STATUS_KEYS = V.STATUSES.map(s => s[0]);
@@ -122,9 +122,12 @@ app.post('/apply', async (req, res, next) => {
     delete body.status; delete body.price; delete body.cost; delete body.order_ref; delete body.company_number; delete body.notes;
     const o = clean(body);
     const st = await getSettings();
-    const required = ['partner', 'title', 'first_name', 'last_name', 'dob', 'nationality', 'live_country'];
-    o.residence_card = 'no';
-    ['address_line1', 'address_line2', 'city', 'postcode', 'country'].forEach(k => { delete o[k]; });
+    const required = ['partner', 'title', 'first_name', 'last_name', 'dob', 'nationality'];
+    o.residence_card = [].concat(req.body.residence_card || []).includes('yes') ? 'yes' : 'no';
+    if (o.residence_card === 'yes' && ['address_line1', 'address_line2', 'city', 'postcode', 'country'].some(k => !o[k])) {
+      return res.status(400).send(V.applyPage(req.body, 'Ünvanı tam doldurun / Fill in the full address', st));
+    }
+    if (o.residence_card !== 'yes') ['address_line1', 'address_line2', 'city', 'postcode', 'country'].forEach(k => { delete o[k]; });
     if (required.some(k => !o[k])) return res.status(400).send(V.applyPage(req.body, 'Bütün vacib xanaları doldurun / Fill in all required fields', st));
     await insertOrder(await withDefaults(o), 'client');
     res.send(V.thanksPage(st));
