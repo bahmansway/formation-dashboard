@@ -82,3 +82,6 @@ label.check .en{margin-left:-4px}
 .partner-box label span{font-size:15px;font-weight:700}
 .partner-box select,.partner-box input{font-size:15px}
 .sheet input{width:100%}
+
+.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.row-actions .btn{padding:5px 10px;font-size:13px;white-space:nowrap}

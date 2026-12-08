@@ -24,7 +24,7 @@ const ago = d => { if (!d) return ''; const m = Math.round((Date.now() - new Dat
 
 async function statusText() {
   const { rows } = await pool.query(`SELECT o.*, (SELECT subject FROM mail_seen m WHERE m.order_id=o.id ORDER BY received_at DESC LIMIT 1) AS last_subject,
-    (SELECT received_at FROM mail_seen m WHERE m.order_id=o.id ORDER BY received_at DESC LIMIT 1) AS last_at FROM orders o ORDER BY o.id DESC LIMIT 200`);
+    (SELECT received_at FROM mail_seen m WHERE m.order_id=o.id ORDER BY received_at DESC LIMIT 1) AS last_at FROM orders o WHERE NOT o.archived ORDER BY o.id DESC LIMIT 200`);
   const counts = {};
   rows.forEach(o => { counts[o.status] = (counts[o.status] || 0) + 1; });
   const lines = ['📊 Orders: ' + Object.entries(counts).map(([k, n]) => `${STATUS[k] || k} ${n}`).join(' · ')];
@@ -40,7 +40,7 @@ async function statusText() {
 }
 
 async function mailboxPicker() {
-  const { rows } = await pool.query(`SELECT id, company_name, email, status FROM orders WHERE email IS NOT NULL
+  const { rows } = await pool.query(`SELECT id, company_name, email, status FROM orders WHERE email IS NOT NULL AND NOT archived
     ORDER BY (status IN ('incorporated','cancelled')), id DESC LIMIT 30`);
   if (!rows.length) return send('No orders with a mailbox yet.');
   return send('📬 Whose mailbox?', {

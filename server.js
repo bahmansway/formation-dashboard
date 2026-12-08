@@ -135,20 +135,31 @@ app.post('/apply', async (req, res, next) => {
 });
 
 // ---------- admin pages ----------
+app.post('/orders/:id/archive', auth, async (req, res, next) => {
+  try {
+    const on = req.body.archived === '1';
+    await pool.query('UPDATE orders SET archived=$2 WHERE id=$1', [req.params.id, on]);
+    await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [req.params.id, on ? 'Completed — archived' : 'Restored from archive']);
+    const back = String(req.body.back || '/');
+    res.redirect(back.startsWith('/') && !back.startsWith('//') ? back : '/');
+  } catch (e) { next(e); }
+});
 app.get('/', auth, async (req, res, next) => {
   try {
     const q = (req.query.q || '').trim();
     const status = STATUS_KEYS.includes(req.query.status) ? req.query.status : '';
-    const where = [], args = [];
-    if (status) { args.push(status); where.push(`status=$${args.length}`); }
+    const archived = req.query.archived === '1';
+    const where = [archived ? 'archived' : 'NOT archived'], args = [];
+    if (status && !archived) { args.push(status); where.push(`status=$${args.length}`); }
     const partner = (req.query.partner || '').trim();
     if (partner) { args.push(partner); where.push(`partner=$${args.length}`); }
     if (q) { args.push('%' + q + '%'); where.push(`(company_name ILIKE $${args.length} OR first_name ILIKE $${args.length} OR last_name ILIKE $${args.length} OR email ILIKE $${args.length} OR order_ref ILIKE $${args.length})`); }
     const { rows } = await pool.query(`SELECT * FROM orders ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT 500`, args);
-    const c = await pool.query('SELECT status, count(*)::int n FROM orders GROUP BY status');
+    const c = await pool.query('SELECT status, count(*)::int n FROM orders WHERE NOT archived GROUP BY status');
+    const ac = (await pool.query('SELECT count(*)::int n FROM orders WHERE archived')).rows[0].n;
     const counts = Object.fromEntries(c.rows.map(r => [r.status, r.n]));
     const pl = (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
-    res.send(V.dashboard(rows, counts, q, status, partner, pl));
+    res.send(V.dashboard(rows, counts, q, status, partner, pl, archived, ac));
   } catch (e) { next(e); }
 });
 
