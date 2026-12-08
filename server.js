@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const AdmZip = require('adm-zip');
-const { pool, init, getSettings, DEFAULT_SETTINGS } = require('./db');
+const { pool, init, getSettings, DEFAULT_SETTINGS, partnerName } = require('./db');
 const V = require('./views');
 const { generateKyc } = require('./wording');
 const mail = require('./mailwatch');
@@ -62,6 +62,7 @@ function clean(body) {
     }
   }
   if (o.company_name) o.company_name = o.company_name.toUpperCase();
+  if (o.partner) o.partner = partnerName(o.partner);
   if ('residence_card' in body) o.residence_card = [].concat(body.residence_card).includes('yes') ? 'yes' : 'no';
   return o;
 }
@@ -312,7 +313,7 @@ app.post('/settings/partners', auth, async (req, res, next) => {
   try {
     const olds = [].concat(req.body.partner_old || []), news = [].concat(req.body.partner_new || []);
     for (let i = 0; i < olds.length; i++) {
-      const o = String(olds[i] || '').trim(), n = String(news[i] || '').trim();
+      const o = String(olds[i] || '').trim(), n = partnerName(news[i]) || '';
       if (o && n && o !== n) {
         const r = await pool.query('UPDATE orders SET partner=$2 WHERE partner=$1 RETURNING id', [o, n]);
         for (const { id } of r.rows) await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [id, `Partner renamed: ${o} → ${n}`]);

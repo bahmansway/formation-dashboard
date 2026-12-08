@@ -23,6 +23,9 @@ const DEFAULT_SETTINGS = {
   kyc_trading_start: 'Immediately',
 };
 
+// Partner names: one spelling regardless of capitals ("razim", "RAZIM", "RAzim" → "Razim")
+const partnerName = v => String(v || '').trim().replace(/\s+/g, ' ').split(' ').map(w => w ? w[0].toLocaleUpperCase('en') + w.slice(1).toLocaleLowerCase('en') : w).join(' ') || null;
+
 async function init() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS orders (
@@ -92,6 +95,12 @@ async function init() {
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await pool.query('INSERT INTO settings(key,value) VALUES($1,$2) ON CONFLICT (key) DO NOTHING', [k, v]);
   }
+  // merge partner names that differ only in capitals
+  const { rows } = await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL");
+  for (const { partner } of rows) {
+    const n = partnerName(partner);
+    if (n !== partner) await pool.query('UPDATE orders SET partner=$2 WHERE partner=$1', [partner, n]);
+  }
 }
 
 async function getSettings() {
@@ -101,4 +110,4 @@ async function getSettings() {
   return s;
 }
 
-module.exports = { pool, init, getSettings, DEFAULT_SETTINGS };
+module.exports = { pool, init, getSettings, DEFAULT_SETTINGS, partnerName };
