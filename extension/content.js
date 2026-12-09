@@ -18,7 +18,7 @@
   panel.id = 'fd-panel';
   panel.innerHTML = `<div class="fd-head"><span>Formation Desk</span><button type="button" class="fd-min" title="Minimise">–</button></div>
 <div class="fd-body"><select id="fd-order"><option value="">Loading orders…</option></select>
-<button type="button" class="fd-btn" id="fd-fill">Fill this page</button>
+<button type="button" class="fd-btn" id="fd-fill">Fill this page <small style="opacity:.7">(Tab / F2)</small></button>
 <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:0 0 6px;color:#cbd5e1"><input type="checkbox" id="fd-auto" style="width:auto;margin:0"> Auto-fill each page (this order)</label>
 <button type="button" class="fd-btn alt" id="fd-ref" style="display:none">Save order ref → “Waiting ID”</button>
 <div class="fd-msg" id="fd-msg"></div></div>`;
@@ -327,6 +327,23 @@
     msg(log.length ? '• ' + log.join('\n• ') : 'Nothing to fill on this page.');
   }
   $('fd-fill').onclick = fillPage;
+  // Keyboard: F2 always fills; Tab fills when you are not typing in a field (inside a field Tab works as normal)
+  let filling = false;
+  document.addEventListener('keydown', async e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    const a = document.activeElement;
+    const typing = a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) && !a.closest('#fd-panel');
+    const hit = e.key === 'F2' || (e.key === 'Tab' && !e.shiftKey && !typing);
+    if (!hit || location.host === 'orders.1stformations.co.uk') return;
+    e.preventDefault(); e.stopPropagation();
+    if (filling) return;
+    filling = true;
+    const b = $('fd-fill'); b.classList.add('fd-pressed');
+    try { await fillPage(); } finally {
+      filling = false; b.classList.remove('fd-pressed');
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // so the next Tab fills again
+    }
+  }, true);
 
 
   // Click the page's own "next" button. Never on checkout payment or the final KYC Submit.

@@ -8,3 +8,4 @@
 #fd-panel .fd-msg{color:#cbd5e1;font-size:12px;min-height:16px;white-space:pre-line;max-height:160px;overflow:auto}
 #fd-panel.fd-small .fd-body{display:none}
 .fd-filled{outline:2px solid #22a06b !important;outline-offset:1px}
+#fd-panel button.fd-btn.fd-pressed{background:#157a50;transform:scale(.97)}
