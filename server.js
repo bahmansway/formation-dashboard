@@ -214,6 +214,8 @@ app.get('/orders/:id', auth, async (req, res, next) => {
     o.events = (await pool.query('SELECT * FROM order_events WHERE order_id=$1 ORDER BY at DESC', [o.id])).rows;
     o.mails = (await pool.query('SELECT * FROM mail_seen WHERE order_id=$1 ORDER BY received_at DESC', [o.id])).rows;
     o.__partners = await partnersFor();
+    const pw = (await pool.query('SELECT mailbox_password FROM orders WHERE id=$1', [o.id])).rows[0];
+    o.mailbox_password_plain = mail.decrypt(pw && pw.mailbox_password) || '';
     res.send(V.orderForm(o, false));
   } catch (e) { next(e); }
 });
@@ -247,7 +249,7 @@ async function createMailbox(id, req) {
   const r = await adm.createMailboxForOrder(o, baseUrl(req), x => mail.patternPassword(x, st.mailbox_password_pattern));
   await pool.query('UPDATE orders SET email=$2, updated_at=now() WHERE id=$1', [id, r.email]);
   // the password that adm.tools accepted is saved on the order and also used for the 1st Formations account
-  if (!r.patternUsed) await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(r.password)]);
+  await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1', [id, mail.encrypt(r.password)]);
   await logEvent(id, `Mailbox created: ${r.email} (webhook ${r.webhook})${r.patternUsed ? '' : ' — password variant used (see “Copy password”)'}`);
   return r;
 }

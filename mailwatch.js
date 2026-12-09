@@ -228,13 +228,25 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
     const { getSettings } = require('./db');
     const st = await getSettings();
     for (const o of orders) {
-      const pass = decrypt(o.mailbox_password) || patternPassword(o, st.mailbox_password_pattern);
-      if (!pass) continue;
-      try {
-        const msgs = await scanMailbox({ user: o.email, pass }, since, null);
-        for (const m of msgs) results.push([o, m]);
-        summary.checked++;
-      } catch (e) { summary.errors.push(`${o.email}: ${e.message}`); }
+      const saved = decrypt(o.mailbox_password);
+      // not saved yet: try the standard pattern, then the adm.tools fallback (first name + surname initial + 2026.)
+      const tries = saved ? [saved] : [...new Set([patternPassword(o, st.mailbox_password_pattern),
+        o.first_name && o.last_name ? `${String(o.first_name).trim()}${String(o.last_name).trim()[0].toUpperCase()}2026.` : null].filter(Boolean))];
+      if (!tries.length) continue;
+      let err = null;
+      for (const pass of tries) {
+        try {
+          const msgs = await scanMailbox({ user: o.email, pass }, since, null);
+          for (const m of msgs) results.push([o, m]);
+          summary.checked++;
+          if (!saved) {   // remember the password that worked, so it shows on the order page
+            await pool.query('UPDATE orders SET mailbox_password=$2 WHERE id=$1 AND mailbox_password IS NULL', [o.id, encrypt(pass)]);
+            await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Mailbox password saved on the order (login worked)']);
+          }
+          err = null; break;
+        } catch (e) { err = e; }
+      }
+      if (err) summary.errors.push(`${o.email}: ${err.message}`);
     }
     for (const [o, m] of results) {
       const kind = classify(m);

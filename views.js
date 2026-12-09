@@ -222,8 +222,9 @@ ${kycFields(o)}
 ${field('order_ref', '1st Formations order ref', o)}
 ${field('company_number', 'Company number', o)}
 ${field('pvc', 'Personal Verification Code (PVC)', o, { hint: 'Filled automatically if found in email' })}
-<label><span>Client mailbox password</span><input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.has_mailbox_password ? '•••••••• saved (type to replace)' : 'empty = standard pattern'}">
-<small>Empty = standard pattern from Settings (first name as typed + 2026.). Stored encrypted; used only to read this client's mailbox.${o.id ? ` <a href="#" onclick="fetch('/orders/${o.id}/mailbox-password').then(r=>r.json()).then(j=>{navigator.clipboard.writeText(j.password||'');this.textContent='Copied ✓ — paste it in adm.tools'});return false">Copy password for adm.tools</a>` : ''}${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
+<label><span>Client mailbox password</span>${o.mailbox_password_plain ? `<div class="pw-row"><input readonly value="${esc(o.mailbox_password_plain)}" onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace"><button type="button" class="btn ghost" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(o.mailbox_password_plain))});this.textContent='Copied ✓'">Copy</button></div>` : ''}
+<input type="password" name="mailbox_password" autocomplete="new-password" placeholder="${o.mailbox_password_plain ? 'type a new one to replace' : 'not saved yet — saved automatically at the next mail check'}">
+<small>Same password is used for the client's 1st Formations account. Stored encrypted.${o.id ? ` · <label class="check" style="display:inline-flex;margin:0"><input type="checkbox" name="generate_mailbox_password"> generate new</label>` : ''}</small></label>
 ${field('incorporated_on', 'Incorporated on', o, { type: 'date' })}
 ${field('price', 'Price charged to client (£)', o, { type: 'number', attrs: 'step="0.01"' })}
 ${field('cost', 'Cost (£)', o, { type: 'number', attrs: 'step="0.01"' })}

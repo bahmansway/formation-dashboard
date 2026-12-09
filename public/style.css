@@ -137,3 +137,5 @@ button:active,.btn:active{transform:scale(.96)}
 #fd-toast button{background:rgba(255,255,255,.15);padding:5px 14px;font-size:13px}
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}
 @media(max-width:700px){h1{font-size:28px}.search input{min-width:0}}
+
+.pw-row{display:flex;gap:8px;margin-bottom:6px}.pw-row input{flex:1}
