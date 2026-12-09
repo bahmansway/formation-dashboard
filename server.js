@@ -136,6 +136,19 @@ app.post('/apply', async (req, res, next) => {
 });
 
 // ---------- admin pages ----------
+// Manual status steps (only where the step is done by hand): PVC received → PVC submitted
+const MANUAL_NEXT = { id_verified: 'pvc_submitted' };
+app.post('/orders/:id/next-status', auth, async (req, res, next) => {
+  try {
+    const o = (await pool.query('SELECT status FROM orders WHERE id=$1', [req.params.id])).rows[0];
+    const to = o && MANUAL_NEXT[o.status];
+    if (to) {
+      await pool.query('UPDATE orders SET status=$2, updated_at=now() WHERE id=$1', [req.params.id, to]);
+      await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [req.params.id, 'Status → PVC submitted to 1st Formations (marked by hand)']);
+    }
+    res.redirect('/orders/' + req.params.id);
+  } catch (e) { next(e); }
+});
 app.post('/orders/:id/archive', auth, async (req, res, next) => {
   try {
     const on = req.body.archived === '1';
