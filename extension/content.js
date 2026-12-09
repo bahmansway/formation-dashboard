@@ -18,7 +18,7 @@
   panel.id = 'fd-panel';
   panel.innerHTML = `<div class="fd-head"><span>Formation Desk</span><button type="button" class="fd-min" title="Minimise">–</button></div>
 <div class="fd-body"><select id="fd-order"><option value="">Loading orders…</option></select>
-<button type="button" class="fd-btn" id="fd-fill">Fill this page <small style="opacity:.7">(Tab / F2) · Next: Enter / F4</small></button>
+<button type="button" class="fd-btn" id="fd-fill">Fill this page <small style="opacity:.7">(Tab / F2) · Next: \` (above Tab)</small></button>
 <label style="display:flex;gap:6px;align-items:center;font-size:12px;margin:0 0 6px;color:#cbd5e1"><input type="checkbox" id="fd-auto" style="width:auto;margin:0"> Auto-fill each page (this order)</label>
 <button type="button" class="fd-btn alt" id="fd-ref" style="display:none">Save order ref → “Waiting ID”</button>
 <div class="fd-msg" id="fd-msg"></div></div>`;
@@ -334,9 +334,9 @@
     const a = document.activeElement;
     const typing = a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable) && !a.closest('#fd-panel');
     if (location.host === 'orders.1stformations.co.uk') return;
-    // Enter (when nothing is focused) or F4: Save / Next — same as the auto mode's "Next" step
+    // ` (key above Tab, when not typing), Enter (nothing focused) or F4: Save / Next — same as the auto mode's "Next" step
     const idle = !a || a === document.body || a === document.documentElement || a.closest('#fd-panel');
-    if (e.key === 'F4' || (e.key === 'Enter' && !e.shiftKey && idle)) {
+    if (e.key === 'F4' || (e.code === 'Backquote' && !e.shiftKey && !typing) || (e.key === 'Enter' && !e.shiftKey && idle)) {
       e.preventDefault(); e.stopPropagation();
       if (filling) return;
       filling = true;
