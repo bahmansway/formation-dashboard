@@ -69,6 +69,39 @@ async function mailboxText(id) {
   return lines.join('\n');
 }
 
+// The alert for the step the order is at now — re-sent when you open a mailbox (in case the original was deleted)
+async function stepText(id) {
+  const o = (await pool.query('SELECT * FROM orders WHERE id=$1', [id])).rows[0];
+  if (!o) return null;
+  const head = `${o.company_name}\n${o.first_name} ${o.last_name}${o.email ? " · " + o.email : ""}`;
+  const addr = [o.address_line1, o.address_line2, o.city, o.postcode, o.country].filter(Boolean).join(', ');
+  const addrBlock = `\n\n🏠 Address on the application:\n${addr || '(no address on the order)'}`;
+  const last = async kinds => (await pool.query(
+    `SELECT * FROM mail_seen WHERE order_id=$1 AND (${kinds.map((k, i) => `snippet LIKE $${i + 2}`).join(' OR ')}) ORDER BY received_at DESC LIMIT 1`,
+    [o.id, ...kinds.map(k => `[${k}]%`)])).rows[0];
+  const pickLink = m => (String(m.links || '').split('\n').filter(Boolean).find(u => /onfido|verif|identity|idv/i.test(u)) || String(m.links || '').split('\n')[0] || '');
+  const when = d => new Date(d).toLocaleString('en-GB', { timeZone: 'Asia/Baku', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  if (['id_check', 'link_received', 'submitted', 'paid'].includes(o.status)) {
+    const m = await last(['onfido', 'rejected']);
+    if (!m) return `📌 ${o.company_name}: no verification email yet.`;
+    if (m.snippet.startsWith('[rejected]'))
+      return `📌 Current step (re-sent)\n❌ Verification NOT accepted — client must redo it\n${head}\n\nSubject: ${m.subject} · ${when(m.received_at)}${pickLink(m) ? '\n\n' + pickLink(m) : ''}\n\nSend this to the client again.${addrBlock}`;
+    return `📌 Current step (re-sent)\n🪪 ID verification link\n${head}\nSubject: ${m.subject} · ${when(m.received_at)}\n\n${pickLink(m)}\n\nForward this link to the client.${addrBlock}`;
+  }
+  if (o.status === 'id_verified') {
+    const m = await last(['pvc']);
+    const code = o.pvc || (m && m.code);
+    if (!code) return `📌 ${o.company_name}: verified, but the PVC email has not arrived yet.`;
+    return `📌 Current step (re-sent)\n🔑 Personal code (PVC) — not submitted to 1st Formations yet\n${head}\n\n${code}${m ? `\n(${m.subject} · ${when(m.received_at)})` : ''}\n\nEnter it in the client's 1st Formations account.${o.order_ref ? `\nhttps://orders.1stformations.co.uk/sign-in?orderId=${o.order_ref}` : ''}`;
+  }
+  if (o.status === 'pvc_submitted') return `📌 Current step\n📨 PVC ${o.pvc || ''} already submitted to 1st Formations — waiting for the company to be formed.\n${head}`;
+  if (o.status === 'incorporated') {
+    const n = o.company_number;
+    return `📌 Current step (re-sent)\n✅ Company formed\n${o.company_name}\nCompany number: ${n || '(not known yet)'}\n${o.first_name} ${o.last_name} · ${o.email || ''}${n ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + n : ''}`;
+  }
+  return null;
+}
+
 let offset = 0, started = false;
 async function loop() {
   while (true) {
@@ -91,7 +124,11 @@ async function loop() {
           }
           await call('answerCallbackQuery', { callback_query_id: cq.id, text: 'Opening mailbox…' });
           const m = /^mb:(\d+)$/.exec(cq.data || '');
-          if (m) await send(await mailboxText(m[1]), { reply_markup: { inline_keyboard: [DONE] } });
+          if (m) {
+            const step = await stepText(m[1]).catch(e => { console.error('tgbot step', e.message); return null; });
+            if (step) await send(step, { reply_markup: { inline_keyboard: [DONE] } });
+            await send(await mailboxText(m[1]), { reply_markup: { inline_keyboard: [DONE] } });
+          }
           continue;
         }
         const t = String(u.message.text || '').trim().toLowerCase();
@@ -118,4 +155,4 @@ function start() {
   loop();
 }
 
-module.exports = { start, statusText, mailboxText };
+module.exports = { stepText, start, statusText, mailboxText };
