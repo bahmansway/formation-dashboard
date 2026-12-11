@@ -97,7 +97,7 @@ async function stepText(id) {
   if (o.status === 'pvc_submitted') return `📌 Current step\n📨 PVC ${o.pvc || ''} already submitted to 1st Formations — waiting for the company to be formed.\n${head}`;
   if (o.status === 'incorporated') {
     const n = o.company_number;
-    return `📌 Current step (re-sent)\n✅ Company formed\n${o.company_name}\nCompany number: ${n || '(not known yet)'}\n${o.first_name} ${o.last_name} · ${o.email || ''}${n ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + n : ''}`;
+    return `📌 Current step (re-sent)\n✅ Company formed\n${o.company_name}\nCompany number: ${n || '(not known yet)'}\n${o.first_name} ${o.last_name} · ${o.email || ''}${n ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + n : ''}${o.partner ? '\n\n🤝 Partner: ' + o.partner : ''}`;
   }
   return null;
 }

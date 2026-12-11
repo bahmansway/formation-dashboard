@@ -157,7 +157,7 @@ async function incorporatedText(o, number) {
   if (newStatus) await pool.query('INSERT INTO order_events(order_id, text) VALUES ($1,$2)', [o.id, 'Status → Incorporated (from email)']);
   if (!newStatus && !newNumber) return null;
   const num = number || before.company_number;
-  return `✅ Company formed\n${o.company_name}\nCompany number: ${num || '(not in this email yet — will follow)'}\n${o.first_name} ${o.last_name} · ${o.email}${num ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + num : ''}`;
+  return `✅ Company formed\n${o.company_name}\nCompany number: ${num || '(not in this email yet — will follow)'}\n${o.first_name} ${o.last_name} · ${o.email}${num ? '\nhttps://find-and-update.company-information.service.gov.uk/company/' + num : ''}${o.partner ? '\n\n🤝 Partner: ' + o.partner : ''}`;
 }
 
 // Status only moves forward
