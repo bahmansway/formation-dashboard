@@ -280,6 +280,24 @@ app.post('/orders/:id/delete', auth, async (req, res, next) => {
   try { await pool.query('DELETE FROM orders WHERE id=$1', [req.params.id]); res.redirect('/'); } catch (e) { next(e); }
 });
 
+app.get('/stats', auth, async (req, res, next) => {
+  try {
+    const period = ['30', '90', 'month', 'all'].includes(req.query.period) ? req.query.period : 'all';
+    const partner = (req.query.partner || '').trim();
+    const where = [], args = [];
+    if (period === '30' || period === '90') where.push(`o.created_at >= now() - interval '${period} days'`);
+    if (period === 'month') where.push(`o.created_at >= date_trunc('month', now())`);
+    if (partner) { args.push(partner); where.push(`o.partner = $${args.length}`); }
+    const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const orders = (await pool.query(`SELECT o.id, o.status, o.partner, o.archived, o.price, o.cost, o.created_at, o.incorporated_on, o.company_name, o.first_name, o.last_name,
+      (SELECT max(at) FROM order_events e WHERE e.order_id=o.id AND e.text LIKE 'Status →%') AS status_at
+      FROM orders o ${W} ORDER BY o.id`, args)).rows;
+    const ids = orders.map(o => o.id);
+    const events = ids.length ? (await pool.query(`SELECT order_id, at, text FROM order_events WHERE order_id = ANY($1) AND text LIKE 'Status →%' ORDER BY at`, [ids])).rows : [];
+    const partners = (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
+    res.send(V.stats({ orders, events, partners, partner, period }));
+  } catch (e) { next(e); }
+});
 app.get('/finance', auth, async (req, res, next) => {
   try {
     const from = /^\d{4}-\d{2}$/.test(req.query.from || '') ? req.query.from : '';

@@ -27,7 +27,7 @@ function layout(title, body, { nav = true, active = '' } = {}) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f5f5f7"><title>${esc(title)} · Formation Desk</title><link rel="stylesheet" href="/style.css?v=${ASSET_V}"><script src="/app.js?v=${ASSET_V}" defer></script></head><body>
 ${nav ? `<header class="top"><div class="brand">Formation Desk</div><nav>
-${link('/', 'Orders', 'orders')}${link('/orders/new', '+ New order', 'new')}${link('/finance', 'Cost &amp; Profit', 'finance')}${link('/settings', 'Settings', 'settings')}
+${link('/', 'Orders', 'orders')}${link('/orders/new', '+ New order', 'new')}${link('/stats', 'Stats', 'stats')}${link('/finance', 'Cost &amp; Profit', 'finance')}${link('/settings', 'Settings', 'settings')}
 <a href="/logout" class="muted">Log out</a></nav></header>` : ''}
 <main>${body}</main></body></html>`;
 }
@@ -347,4 +347,92 @@ function thanksPage(s = {}) {
 <p>${esc(cfg.thanks_text_az)}</p>${cfg.show_english ? `<p class="en">${esc(cfg.thanks_text_en)}</p>` : ''}</div>`, { nav: false });
 }
 
-module.exports = { layout, loginPage, dashboard, orderForm, sheet, finance, settingsPage, applyPage, thanksPage, STATUSES, statusLabel };
+// ---------- Stats ----------
+function stats({ orders, events, partners, partner, period }) {
+  const FLOW = ['new', 'paid', 'submitted', 'id_check', 'link_received', 'id_verified', 'pvc_submitted', 'incorporated'];
+  const idx = k => FLOW.indexOf(k);
+  const total = orders.length;
+  const live = orders.filter(o => o.status !== 'cancelled');
+  const formed = live.filter(o => o.status === 'incorporated');
+  const inProgress = live.filter(o => o.status !== 'incorporated');
+  const pct = (a, b) => b ? Math.round(a * 100 / b) + '%' : '—';
+  const n = v => `<td class="r">${v || v === 0 ? v : '—'}</td>`;
+  const days = ms => ms == null ? '—' : (ms / 86400000 < 1 ? Math.round(ms / 3600000) + ' h' : (ms / 86400000).toFixed(1) + ' d');
+  const money = v => '£' + Number(v || 0).toFixed(2);
+
+  // first time each order reached a status (from history), plus created / incorporated dates
+  const reached = {};
+  for (const o of orders) reached[o.id] = { new: new Date(o.created_at).getTime() };
+  for (const e of events) {
+    const st = STATUSES.find(([, l]) => e.text.startsWith('Status → ' + l));
+    if (st && reached[e.order_id] && reached[e.order_id][st[0]] == null) reached[e.order_id][st[0]] = new Date(e.at).getTime();
+  }
+  for (const o of orders) if (o.incorporated_on && reached[o.id].incorporated == null) reached[o.id].incorporated = new Date(o.incorporated_on + 'T12:00:00Z').getTime();
+  const avgBetween = (a, b) => {
+    const d = live.map(o => reached[o.id]).filter(r => r[a] != null && r[b] != null && r[b] >= r[a]).map(r => r[b] - r[a]);
+    return { ms: d.length ? d.reduce((x, y) => x + y, 0) / d.length : null, n: d.length };
+  };
+  const full = avgBetween('new', 'incorporated');
+
+  // 1) stages
+  const stageRows = STATUSES.map(([k, l]) => {
+    const now = orders.filter(o => o.status === k);
+    const arch = now.filter(o => o.archived).length;
+    const reachedN = k === 'cancelled' ? now.length : live.filter(o => idx(o.status) >= idx(k)).length;
+    return `<tr><td>${badge(k)}</td>${n(now.length)}${n(now.length - arch)}${n(arch)}${n(reachedN)}<td class="r">${k === 'cancelled' ? pct(now.length, total) : pct(reachedN, live.length)}</td></tr>`;
+  }).join('');
+
+  // 2) partners × stages
+  const pNames = [...new Set(orders.map(o => o.partner || ''))].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
+  const short = { new: 'New', paid: 'Paid', submitted: 'Subm.', id_check: 'Wait ID', link_received: 'Link', id_verified: 'PVC rec.', pvc_submitted: 'PVC sub.', incorporated: 'Formed', cancelled: 'Canc.' };
+  const partnerRows = pNames.map(p => {
+    const mine = orders.filter(o => (o.partner || '') === p);
+    const f = mine.filter(o => o.status === 'incorporated').length;
+    const c = mine.filter(o => o.status === 'cancelled').length;
+    const rev = mine.filter(o => o.status !== 'cancelled').reduce((t, o) => t + Number(o.price || 0), 0);
+    return `<tr><td><b>${p ? '🤝 ' + esc(p) : '<span class="muted">no partner</span>'}</b></td>${n(mine.length)}${STATUSES.map(([k]) => n(mine.filter(o => o.status === k).length || '')).join('')}<td class="r">${pct(f, mine.length - c)}</td><td class="r">${money(rev)}</td></tr>`;
+  }).join('');
+
+  // 3) months
+  const mKeys = [...new Set(orders.map(o => new Date(o.created_at).toISOString().slice(0, 7)))].sort().reverse();
+  const monthRows = mKeys.map(m => {
+    const mine = orders.filter(o => new Date(o.created_at).toISOString().slice(0, 7) === m);
+    const ok = mine.filter(o => o.status !== 'cancelled');
+    const f = mine.filter(o => o.status === 'incorporated').length;
+    const rev = ok.reduce((t, o) => t + Number(o.price || 0), 0), cost = ok.reduce((t, o) => t + Number(o.cost || 0), 0);
+    return `<tr><td>${m}</td>${n(mine.length)}${n(f)}${n(ok.length - f)}${n(mine.length - ok.length)}<td class="r">${pct(f, ok.length)}</td><td class="r">${money(rev)}</td><td class="r">${money(rev - cost)}</td></tr>`;
+  }).join('');
+
+  // 4) speed between stages
+  const legs = [['new', 'id_check', 'Order → paid & submitted'], ['id_check', 'link_received', 'Submitted → verification link'], ['link_received', 'id_verified', 'Link → PVC received (ID done)'],
+    ['id_verified', 'pvc_submitted', 'PVC received → submitted to 1F'], ['pvc_submitted', 'incorporated', 'PVC submitted → company formed'], ['new', 'incorporated', 'Whole process']];
+  const speedRows = legs.map(([a, b, l]) => { const r = avgBetween(a, b); return `<tr><td>${l}</td><td class="r"><b>${days(r.ms)}</b></td>${n(r.n)}</tr>`; }).join('');
+
+  // 5) waiting longest
+  const nowMs = Date.now();
+  const stuck = inProgress.filter(o => !o.archived).map(o => ({ o, since: o.status_at ? new Date(o.status_at).getTime() : new Date(o.created_at).getTime() }))
+    .sort((a, b) => a.since - b.since).slice(0, 15);
+  const stuckRows = stuck.map(({ o, since }) => `<tr data-href="/orders/${o.id}" onclick="if(!window.fetch)location='/orders/${o.id}'"><td>#${o.id}</td><td><b>${esc(o.company_name)}</b><div class="sub">${esc(o.first_name)} ${esc(o.last_name)}${o.partner ? ' · 🤝 ' + esc(o.partner) : ''}</div></td><td>${badge(o.status)}</td><td class="r"><b>${days(nowMs - since)}</b></td></tr>`).join('');
+
+  const kpi = (l, v, sub = '') => `<div class="kpi"><div class="k-label">${l}</div><div class="k-val">${v}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+  const per = [['all', 'All time'], ['month', 'This month'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
+  return layout('Stats', `<div class="row-between"><h1>Stats</h1>
+<form class="search"><select name="period" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()" style="width:auto">${per.map(([k, l]) => `<option value="${k}" ${period === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+<select name="partner" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()" style="width:auto"><option value="">All partners</option>${partners.map(p => `<option ${partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></form></div>
+<div class="kpis">${kpi('Orders', total)}${kpi('In progress', inProgress.length)}${kpi('Formed', formed.length, pct(formed.length, live.length) + ' of active orders')}${kpi('Cancelled', total - live.length)}${kpi('Avg. time to form', days(full.ms), full.n ? `from ${full.n} compan${full.n === 1 ? 'y' : 'ies'}` : '')}</div>
+
+<div class="card flush stats-card"><h2>By stage</h2><table class="list"><thead><tr><th>Stage</th><th class="r">Now</th><th class="r">On dashboard</th><th class="r">Archived</th><th class="r">Reached this stage</th><th class="r">% reached</th></tr></thead><tbody>${stageRows}</tbody></table>
+<p class="hint">“Reached” counts orders that are at this stage or further. Cancelled orders are left out of it.</p></div>
+
+<div class="card flush stats-card"><h2>Partners</h2><div class="scroll-x"><table class="list"><thead><tr><th>Partner</th><th class="r">Total</th>${STATUSES.map(([k]) => `<th class="r">${short[k]}</th>`).join('')}<th class="r">Formed %</th><th class="r">Revenue</th></tr></thead><tbody>${partnerRows || '<tr><td colspan="13" class="empty">No orders.</td></tr>'}</tbody></table></div></div>
+
+<div class="grid2">
+<div class="card flush stats-card"><h2>Speed (average)</h2><table class="list"><thead><tr><th>Step</th><th class="r">Avg.</th><th class="r">Orders</th></tr></thead><tbody>${speedRows}</tbody></table>
+<p class="hint">From the status history of each order.</p></div>
+<div class="card flush stats-card"><h2>Waiting longest</h2><table class="list"><thead><tr><th>#</th><th>Company</th><th>Stage</th><th class="r">In stage</th></tr></thead><tbody>${stuckRows || '<tr><td colspan="4" class="empty">Nothing waiting 🎉</td></tr>'}</tbody></table></div>
+</div>
+
+<div class="card flush stats-card"><h2>By month <span class="muted" style="font-weight:400;font-size:14px">(order date)</span></h2><table class="list"><thead><tr><th>Month</th><th class="r">Orders</th><th class="r">Formed</th><th class="r">In progress</th><th class="r">Cancelled</th><th class="r">Formed %</th><th class="r">Revenue</th><th class="r">Profit</th></tr></thead><tbody>${monthRows || '<tr><td colspan="8" class="empty">No orders.</td></tr>'}</tbody></table></div>`, { active: 'stats' });
+}
+
+module.exports = { stats, layout, loginPage, dashboard, orderForm, sheet, finance, settingsPage, applyPage, thanksPage, STATUSES, statusLabel };
