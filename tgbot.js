@@ -57,7 +57,7 @@ async function mailboxText(id) {
   let list;
   try { list = await mail.latestEmails(o.email, pass, 6); }
   catch (e) { return `📬 ${o.email}\nCould not open the mailbox: ${e.message}`; }
-  const lines = [`📬 ${o.company_name}`, o.email, ''];
+  const lines = [`📬 ${o.company_name}`, o.email + (o.partner ? ' · 🤝 ' + o.partner : ''), ''];
   if (!list.length) lines.push('Mailbox is empty.');
   list.forEach(m => {
     lines.push(`• ${new Date(m.date).toLocaleString('en-GB', { timeZone: 'Asia/Baku', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} — ${m.subject}`);
@@ -71,6 +71,12 @@ async function mailboxText(id) {
 
 // The alert for the step the order is at now — re-sent when you open a mailbox (in case the original was deleted)
 async function stepText(id) {
+  const t = await stepTextRaw(id);
+  if (!t) return t;
+  const p = (await pool.query('SELECT partner FROM orders WHERE id=$1', [id])).rows[0];
+  return p && p.partner && !t.includes('🤝 Partner') ? t + '\n\n🤝 Partner: ' + p.partner : t;
+}
+async function stepTextRaw(id) {
   const o = (await pool.query('SELECT * FROM orders WHERE id=$1', [id])).rows[0];
   if (!o) return null;
   const head = `${o.company_name}\n${o.first_name} ${o.last_name}${o.email ? " · " + o.email : ""}`;

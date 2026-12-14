@@ -285,6 +285,7 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
         text = await incorporatedText(o, m.companyNumber);
         if (!text) continue; // already announced with this number
       }
+      if (o.partner && !text.includes('🤝 Partner')) text += '\n\n🤝 Partner: ' + o.partner;
       let t;
       try { t = await telegram(text); } catch (e) { t = { ok: false, error: e.message }; }
       if (!t.ok) {
