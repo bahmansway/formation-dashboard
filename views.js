@@ -233,7 +233,7 @@ ${field('paid_on', 'Client paid on', o, { type: 'date' })}
 ${textarea('notes', 'Notes', o)}
 <div class="actions"><button>${isNew ? 'Create order' : 'Save'}</button><a class="btn ghost" href="/">Cancel</a></div>
 </form>
-${isNew ? '' : `<form method="post" action="/orders/${o.id}/delete" onsubmit="return confirm('Delete this order?')" class="danger-zone"><button class="danger">Delete order</button></form>`}
+${isNew ? '' : `<form method="post" action="/orders/${o.id}/delete" onsubmit="return confirm('Move this order to Archived? You can restore it there.')" class="danger-zone"><button class="danger">Delete order</button></form>`}
 ${o.mails && o.mails.length ? `<div class="card"><h2>Emails found</h2>${o.mails.map(m => `<div class="sample"><p><b>${esc(m.subject)}</b> <span class="hint">${m.received_at ? new Date(m.received_at).toISOString().slice(0, 16).replace('T', ' ') : ''}</span></p>${m.snippet ? `<p class="hint">${esc(m.snippet.slice(0, 300))}</p>` : ''}${m.code ? `<p>PVC: <code>${esc(m.code)}</code></p>` : ''}${(m.links || '').split('\n').filter(Boolean).map(l => `<p><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l.length > 90 ? l.slice(0, 90) + '…' : l)}</a></p>`).join('')}</div>`).join('')}</div>` : ''}
 ${o.events && o.events.length ? `<div class="card"><h2>History</h2><ul class="events">${o.events.map(e => `<li><span>${new Date(e.at).toISOString().slice(0, 16).replace('T', ' ')}</span> ${esc(e.text)}</li>`).join('')}</ul></div>` : ''}
 `, { active: isNew ? 'new' : 'orders' });

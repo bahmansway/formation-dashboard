@@ -277,7 +277,12 @@ app.post('/orders/:id/rewording', auth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 app.post('/orders/:id/delete', auth, async (req, res, next) => {
-  try { await pool.query('DELETE FROM orders WHERE id=$1', [req.params.id]); res.redirect('/'); } catch (e) { next(e); }
+  // Delete no longer erases: the order goes to 🗄 Archived, where it can be restored
+  try {
+    await pool.query('UPDATE orders SET archived=true WHERE id=$1', [req.params.id]);
+    await pool.query('INSERT INTO order_events(order_id, text) VALUES($1,$2)', [req.params.id, 'Deleted — moved to Archived (can be restored)']);
+    res.redirect('/');
+  } catch (e) { next(e); }
 });
 
 app.get('/stats', auth, async (req, res, next) => {
@@ -443,5 +448,15 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
-init().then(() => { mail.start(); bot.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
+init().then(async () => {
+  // one-off: bring back order #113 (ARDA NECMETTIN ESENLER LTD), deleted by mistake on 14 Dec
+  try {
+    const done = (await pool.query("SELECT value FROM settings WHERE key='recovered_113'")).rows[0];
+    if (!done) {
+      const r = await require('./recover').recoverOrder(113);
+      console.log('recover #113', JSON.stringify(r));
+      if (r.restored || r.already) await pool.query("INSERT INTO settings(key,value) VALUES('recovered_113', now()::text) ON CONFLICT (key) DO NOTHING");
+    }
+  } catch (e) { console.error('recover #113 failed', e.message); }
+}).then(() => { mail.start(); bot.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });
