@@ -59,7 +59,7 @@ function dashboard(orders, counts, q, status, partner = '', partners = [], archi
   return layout('Orders', `<div class="row-between"><h1>Orders</h1>
 <form class="search">${archived ? '<input type="hidden" name="archived" value="1">' : `<input type="hidden" name="status" value="${esc(status)}">`}
 <select name="partner" onchange="this.form.requestSubmit ? this.form.requestSubmit() : this.form.submit()" style="width:auto"><option value="">All partners</option>${partners.map(p => `<option ${partner === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select>
-<input name="q" placeholder="Search name, email, company…" value="${esc(q)}"></form></div>
+<input name="q" placeholder="Search name, email, company…" value="${esc(q)}"><a class="btn ghost" href="/export.xlsx" download>⬇ Excel</a></form></div>
 <div class="tabs">${tabs}</div>
 <div class="card flush"><table class="list"><thead><tr><th>#</th><th>Company / client</th><th>Status</th><th></th></tr></thead>
 <tbody>${rows || `<tr><td colspan="4" class="empty">${archived ? 'Nothing archived.' : 'No orders yet. Click “+ New order” or send clients your form link (Settings).'}</td></tr>`}</tbody></table></div>`, { active: 'orders' });

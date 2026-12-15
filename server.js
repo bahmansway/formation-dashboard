@@ -285,6 +285,36 @@ app.post('/orders/:id/delete', auth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Excel export: every order (active, archived, cancelled, deleted-to-archive)
+app.get('/export.xlsx', auth, async (req, res, next) => {
+  try {
+    const ExcelJS = require('exceljs');
+    const { rows } = await pool.query('SELECT * FROM orders ORDER BY id');
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Orders', { views: [{ state: 'frozen', ySplit: 1 }] });
+    ws.columns = [
+      { header: '#', key: 'id', width: 6 },
+      { header: 'First name', key: 'first_name', width: 16 },
+      { header: 'Last name', key: 'last_name', width: 18 },
+      { header: 'Partner', key: 'partner', width: 16 },
+      { header: 'Status', key: 'status', width: 28 },
+      { header: 'On dashboard', key: 'where', width: 13 },
+      { header: 'Company', key: 'company_name', width: 34 },
+      { header: 'Company number', key: 'company_number', width: 15 },
+      { header: '1F order', key: 'order_ref', width: 11 },
+      { header: 'Email', key: 'email', width: 32 },
+      { header: 'Created', key: 'created', width: 12 },
+    ];
+    for (const o of rows) ws.addRow({ ...o, status: V.statusLabel(o.status), where: o.archived ? 'Archived' : 'Yes',
+      created: o.created_at ? new Date(o.created_at).toISOString().slice(0, 10) : '' });
+    const h = ws.getRow(1); h.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    h.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1D1D1F' } };
+    ws.autoFilter = { from: 'A1', to: 'K1' };
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="orders-${new Date().toISOString().slice(0, 10)}.xlsx"`);
+    await wb.xlsx.write(res); res.end();
+  } catch (e) { next(e); }
+});
 app.get('/stats', auth, async (req, res, next) => {
   try {
     const period = ['30', '90', 'month', 'all'].includes(req.query.period) ? req.query.period : 'all';
