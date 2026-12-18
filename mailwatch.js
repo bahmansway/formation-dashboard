@@ -286,6 +286,14 @@ async function checkAll(reason = 'schedule', onlyOrderId = null) {
         if (!text) continue; // already announced with this number
       }
       if (o.partner && !text.includes('🤝 Partner')) text += '\n\n🤝 Partner: ' + o.partner;
+      // No repeats: 1st Formations re-sends the same verification email every day until the client finishes.
+      // Onfido link / not-verified: only when it changes from the last one sent; PVC: once per order.
+      if (['onfido', 'rejected', 'pvc'].includes(kind)) {
+        const last = (await pool.query(
+          "SELECT text FROM order_events WHERE order_id=$1 AND text = ANY($2) ORDER BY at DESC, id DESC LIMIT 1",
+          [o.id, kind === 'pvc' ? ['Telegram ✓ pvc'] : ['Telegram ✓ onfido', 'Telegram ✓ rejected']])).rows[0];
+        if (last && last.text === `Telegram ✓ ${kind}`) { console.log(`telegram ${kind} order #${o.id}: skipped (already sent)`); continue; }
+      }
       let t;
       try { t = await telegram(text); } catch (e) { t = { ok: false, error: e.message }; }
       if (!t.ok) {
