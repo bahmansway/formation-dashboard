@@ -505,5 +505,7 @@ init().then(async () => {
       if (r.restored || r.already) await pool.query("INSERT INTO settings(key,value) VALUES('recovered_113', now()::text) ON CONFLICT (key) DO NOTHING");
     }
   } catch (e) { console.error('recover #113 failed', e.message); }
+}).then(() => {
+  require('child_process').execFile('tesseract', ['--version'], (e, out, err) => console.log('passport reader:', e ? 'tesseract NOT installed (' + e.code + ')' : String(out || err).split('\n')[0]));
 }).then(() => { mail.start(); bot.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });
