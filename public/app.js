@@ -121,4 +121,48 @@
     loading(true);
   });
   window.addEventListener('pageshow', function () { loading(false); });
+
+  // 📷 From passport: pick one or more photos → each becomes a new order
+  function shrink(file) {
+    return new Promise(function (ok, bad) {
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var k = Math.min(1, 2400 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        ok(c.toDataURL('image/jpeg', 0.92));
+      };
+      img.onerror = function () { bad(new Error('not an image')); }; img.src = url;
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-passport]');
+    if (!b) return;
+    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.onchange = async function () {
+      var files = [].slice.call(inp.files || []); if (!files.length) return;
+      var made = [], msgs = [];
+      loading(true); veil.className = 'on';
+      for (var i = 0; i < files.length; i++) {
+        toast('Reading passport ' + (i + 1) + ' of ' + files.length + '…');
+        try {
+          var r = await fetch('/orders/from-passport', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: await shrink(files[i]) }) }).then(function (x) { return x.json(); });
+          if (r.error) msgs.push(files[i].name + ': ' + r.error);
+          else { made.push(r.id); if (r.duplicate) msgs.push(r.name + ' already has order #' + r.id); }
+        } catch (err) { msgs.push(files[i].name + ': ' + err.message); }
+      }
+      loading(false); cache = {};
+      var after = function () { setTimeout(function () { if (msgs.length) alertBox(msgs); else if (made.length > 1) toast(made.length + ' orders created'); }, 400); };
+      if (made.length === 1) go('/orders/' + made[0], true).then(after);
+      else if (made.length) go('/', true).then(after);
+      else after();
+    };
+    inp.click();
+  });
+  function alertBox(lines) {
+    var d = document.createElement('div'); d.id = 'fd-alert';
+    d.innerHTML = '<div><b>Passport reading</b><ul></ul><button type="button">OK</button></div>';
+    lines.forEach(function (l) { var li = document.createElement('li'); li.textContent = l; d.querySelector('ul').appendChild(li); });
+    d.querySelector('button').onclick = function () { d.remove(); }; document.body.appendChild(d);
+  }
 })();

@@ -12,6 +12,7 @@ const bot = require('./tgbot');
 const app = express();
 app.set('trust proxy', true);
 app.use(express.urlencoded({ extended: false }));
+app.use('/orders/from-passport', express.json({ limit: '25mb' }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public'), { maxAge: '30d' }));
 
@@ -178,6 +179,22 @@ app.get('/', auth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Passport photo → new order (reads the MRZ lines). Phone gets a random 9-digit placeholder.
+app.post('/orders/from-passport', auth, async (req, res) => {
+  try {
+    const m = /^data:image\/[a-z]+;base64,(.+)$/i.exec(String(req.body.image || ''));
+    if (!m) return res.status(400).json({ error: 'No image received' });
+    const P = require('./passport');
+    const p = await P.readPassport(Buffer.from(m[1], 'base64'));
+    if (!p || !p.surname || !p.given) return res.json({ error: 'Could not read the passport. Make sure the two lines with <<< at the bottom are sharp and fully in the photo.' });
+    const f = P.toOrder(p);
+    const dup = (await pool.query('SELECT id FROM orders WHERE lower(first_name)=lower($1) AND lower(last_name)=lower($2) AND dob=$3 LIMIT 1', [f.first_name, f.last_name, f.dob])).rows[0];
+    if (dup) return res.json({ id: dup.id, duplicate: true, name: `${f.first_name} ${f.last_name}` });
+    const id = await insertOrder(await withDefaults(clean({ ...f, status: 'new' })), 'passport');
+    await logEvent(id, `Read from passport photo: ${f.first_name} ${f.last_name}, born ${f.dob}, ${p.nationalityCode}${p.checks.doc ? '' : ' (check digits did not all match — check the details)'} · phone is a random placeholder`);
+    res.json({ id, name: `${f.first_name} ${f.last_name}`, warn: !p.checks.doc || !f.nationality });
+  } catch (e) { console.error('passport', e.message); res.status(500).json({ error: 'Reading failed: ' + e.message }); }
+});
 const partnersFor = async () => (await pool.query("SELECT DISTINCT partner FROM orders WHERE partner IS NOT NULL AND partner <> '' ORDER BY 1")).rows.map(r => r.partner);
 app.get('/orders/new', auth, async (req, res) => { const o = await withDefaults({ status: 'new' }); o.__partners = await partnersFor(); res.send(V.orderForm(o, true)); });
 function newMailboxPassword() {
