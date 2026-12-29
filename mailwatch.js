@@ -373,4 +373,47 @@ async function latestEmails(user, pass, n = 6) {
   return out.reverse();
 }
 
-module.exports = { backfillStatuses, advanceStatus, latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };
+// Search client mailboxes (every folder) for 1st Formations emails matching a text.
+// statuses: order statuses to include (null = all); returns one row per order: hits, or the error.
+async function searchMailboxes(re, statuses, sinceDate = new Date(Date.now() - 120 * 86400000)) {
+  const st = await require('./db').getSettings();
+  const orders = (await pool.query(`SELECT * FROM orders WHERE email IS NOT NULL AND email <> ''${statuses ? ' AND status = ANY($1)' : ''} ORDER BY id`, statuses ? [statuses] : [])).rows;
+  const out = [];
+  for (const o of orders) {
+    const saved = decrypt(o.mailbox_password);
+    const tries = saved ? [saved] : [...new Set([patternPassword(o, st.mailbox_password_pattern),
+      o.first_name && o.last_name ? `${String(o.first_name).trim()}${String(o.last_name).trim()[0].toUpperCase()}2026.` : null].filter(Boolean))];
+    let row = { id: o.id, company: o.company_name, name: `${o.first_name} ${o.last_name}`, email: o.email, status: o.status, archived: o.archived, partner: o.partner, hits: [], error: null };
+    let ok = false;
+    for (const pass of tries) {
+      const client = new ImapFlow({ host: env('MAIL_HOST'), port: Number(env('MAIL_PORT', 993)), secure: env('MAIL_SECURE', 'true') !== 'false', auth: { user: o.email, pass }, logger: false, socketTimeout: 60000 });
+      try {
+        await client.connect();
+        const boxes = (await client.list()).map(b => b.path);
+        for (const box of boxes) {
+          let lock;
+          try { lock = await client.getMailboxLock(box); } catch (e) { continue; }
+          try {
+            const uids = await client.search({ since: sinceDate }, { uid: true });
+            for (const uid of uids || []) {
+              const msg = await client.fetchOne(uid, { source: true, envelope: true }, { uid: true });
+              if (!msg) continue;
+              const from = (msg.envelope.from || []).map(a => a.address).join(',');
+              if (!/1stformations/i.test(from)) continue;
+              const mail = await simpleParser(msg.source);
+              const text = (msg.envelope.subject || '') + ' ' + (mail.text || '');
+              if (re.test(text)) row.hits.push({ folder: box, date: msg.envelope.date, subject: msg.envelope.subject || '', from });
+            }
+          } finally { lock.release(); }
+        }
+        ok = true;
+      } catch (e) { row.error = e.authenticationFailed ? 'login failed' : (e.message || String(e)); }
+      finally { await client.logout().catch(() => {}); }
+      if (ok) { row.error = null; break; }
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+module.exports = { searchMailboxes, backfillStatuses, advanceStatus, latestEmails, classify, patternPassword, start, checkAll, telegram, telegramFindChat, encrypt, decrypt, extractLinks, extractCode, handleWebhook };

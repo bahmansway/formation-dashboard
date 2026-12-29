@@ -507,5 +507,15 @@ init().then(async () => {
   } catch (e) { console.error('recover #113 failed', e.message); }
 }).then(() => {
   require('child_process').execFile('tesseract', ['--version'], (e, out, err) => console.log('passport reader:', e ? 'tesseract NOT installed (' + e.code + ')' : String(out || err).split('\n')[0]));
+}).then(async () => {
+  // one-off (29 Dec): which "PVC submitted" mailboxes got 1F's "proof of address unsuccessful" email
+  try {
+    if (!(await pool.query("SELECT 1 FROM settings WHERE key='poa_search_1229'")).rows.length) {
+      const rows = await mail.searchMailboxes(/proof of address submission was unsuccessful|Identity Verification Needed/i, ['pvc_submitted']);
+      for (const r of rows) console.log('POA-SEARCH', JSON.stringify(r));
+      console.log('POA-SEARCH done', rows.length, 'mailboxes,', rows.filter(r => r.hits.length).length, 'with the email,', rows.filter(r => r.error).length, 'could not be opened');
+      await pool.query("INSERT INTO settings(key,value) VALUES('poa_search_1229', now()::text) ON CONFLICT (key) DO NOTHING");
+    }
+  } catch (e) { console.error('POA-SEARCH failed', e.message); }
 }).then(() => { mail.start(); bot.start(); app.listen(PORT, () => console.log('Formation Desk on :' + PORT)); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });
