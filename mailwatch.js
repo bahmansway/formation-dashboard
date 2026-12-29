@@ -402,7 +402,13 @@ async function searchMailboxes(re, statuses, sinceDate = new Date(Date.now() - 1
               if (!/1stformations/i.test(from)) continue;
               const mail = await simpleParser(msg.source);
               const text = (msg.envelope.subject || '') + ' ' + (mail.text || '');
-              if (re.test(text)) row.hits.push({ folder: box, date: msg.envelope.date, subject: msg.envelope.subject || '', from });
+              if (re.test(text)) {
+                const body = (mail.text || '').replace(/\s+/g, ' ');
+                const at = body.search(/thank you|we kindly|we need|please/i);
+                row.hits.push({ folder: box, date: msg.envelope.date, subject: msg.envelope.subject || '', from,
+                  poaFailed: /proof of address submission was unsuccessful/i.test(body), idVerified: /ID has been successfully verified/i.test(body),
+                  excerpt: body.slice(Math.max(0, at), Math.max(0, at) + 260) });
+              }
             }
           } finally { lock.release(); }
         }
