@@ -406,7 +406,7 @@ async function searchMailboxes(re, statuses, sinceDate = new Date(Date.now() - 1
                 const body = (mail.text || '').replace(/\s+/g, ' ');
                 const at = body.search(/thank you|we kindly|we need|please/i);
                 row.hits.push({ folder: box, date: msg.envelope.date, subject: msg.envelope.subject || '', from,
-                  poaFailed: /proof of address submission was unsuccessful/i.test(body), idVerified: /ID has been successfully verified/i.test(body),
+                  poaFailed: /proof of address submission was unsuccessful/i.test(body), idVerified: /ID has been successfully verified/i.test(body), poaAny: /proof of address|utility bill|bank statement|alternative document/i.test(body),
                   excerpt: body.slice(Math.max(0, at), Math.max(0, at) + 260) });
               }
             }
